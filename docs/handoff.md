@@ -3,7 +3,7 @@
 Read this first, then `docs/rework-spec.md`.
 
 ## State (2026-12-04)
-- Branch `rework` (local, not pushed). `main` and tag `state-2026-05-before-claude` (May 2026, `293eefc`) are on GitHub.
+- Branch `rework` (on GitHub at `8385d79`; the handoff edit after it is local). `main` and tag `state-2026-05-before-claude` (May 2026, `293eefc`) are on GitHub.
 - Phase 1 (core without Qt, simulator, send on change) is built and tested on this PC. Spec section 3.7 lists what changed.
 - Phase 2 (UI rework) is built too (spec 4.4), at Lee's request before the Beast test. Lee is reviewing screenshots (`tools/screenshots.py`).
 
