@@ -3,13 +3,15 @@ from PyQt5.QtWidgets import (
     QWidget, QFrame, QLayout
 )
 from PyQt5 import QtCore, QtWidgets
-import mido
+import itertools
+import sys
 
-# Import custom modules
-from m2m.core.data_thread import DataThread
+from m2m.core.config import ControllerSettings
+from m2m.gui import context
 from m2m.gui.layouts.connection_layout import ConnectionLayout
 from m2m.gui.layouts.settings_layout import SettingsLayout
-from m2m.core.openvr_utils import DeviceCollection, NoDevice 
+
+_ids = itertools.count(1)
 
 
 class ControllerWidget(QtWidgets.QWidget):
@@ -20,7 +22,10 @@ class ControllerWidget(QtWidgets.QWidget):
         super().__init__(*args, **kwargs)
         self.parent = parent
         self.name = name
-        self.device_collection = DeviceCollection()
+        # Stable key for the engine; self.name changes when controllers are renumbered.
+        self.engine_id = f"ctrl-{next(_ids)}"
+        self.engine = context.get().engine
+        self._connected_device = None
         layout = QVBoxLayout()
         layout.setSpacing(3)  # Add spacing between sections
         layout.setContentsMargins(5, 5, 5, 5)  # Add margins around the widget
@@ -42,7 +47,7 @@ class ControllerWidget(QtWidgets.QWidget):
         layout.addWidget(name_label)
 
         # Connection layout with border
-        self.connection_layout = ConnectionLayout(device_collection=self.device_collection)
+        self.connection_layout = ConnectionLayout()
         self.connection_layout.pushbutton_connect.clicked.connect(self.connect_object)
         self.connection_layout.pushbutton_disconnect.clicked.connect(self.disconnect_objects)
         connection_frame = QFrame()
@@ -53,26 +58,14 @@ class ControllerWidget(QtWidgets.QWidget):
         # Settings layout with border
         all_settings_layout = QVBoxLayout()
         self.settings_layout = SettingsLayout(parent=self)
-        self.settings_layout.checkbox_mobile_box_mode.stateChanged.connect(self.update_device_settings)
-        self.settings_layout.checkbox_roll_x_factor.stateChanged.connect(self.update_device_settings)
-        self.settings_layout.checkbox_roll_y_factor.stateChanged.connect(self.update_device_settings)
-        self.settings_layout.checkbox_enable_haptic.stateChanged.connect(self.update_device_settings)
-        self.settings_layout.checkbox_invert_toggle.stateChanged.connect(self.update_device_settings)
-        self.settings_layout.checkbox_ymode.stateChanged.connect(self.update_device_settings)
-        # Add valueChanged connections for sleep/tolerance widgets
-        self.settings_layout.sleep_time_spinbox.valueChanged.connect(self.update_sleep_time)
+        self.settings_layout.settings_changed.connect(self.update_device_settings)
         self.settings_layout.tolerance_slider.valueChanged.connect(self.update_active_mode_tolerance)
-        self.settings_layout.timeout_spinbox.valueChanged.connect(self.update_active_mode_timeout)
         all_settings_layout.addLayout(self.settings_layout)
         settings_frame = QFrame()
         settings_frame.setLayout(all_settings_layout)
         layout.addWidget(settings_frame)
 
-        # Thread for obtaining and sending out data
-        self.datathread = DataThread(parent=self)
-        self.update_sleep_time(self.settings_layout.sleep_time_spinbox.value())
         self.update_active_mode_tolerance(self.settings_layout.tolerance_slider.value())
-        self.update_active_mode_timeout(self.settings_layout.timeout_spinbox.value())
         self.settings_layout.load_data()
 
         # Add status info display
@@ -88,47 +81,34 @@ class ControllerWidget(QtWidgets.QWidget):
         layout.addLayout(status_layout)
         self.status_text_edit.setText("Initialized")
 
-        self.datathread.status_signal.connect(self.update_status_text_edit)
-        self.datathread.exception_signal.connect(self.handle_datathread_exception)
 
         self.setLayout(layout)
         self.updateGeometry()
     
-    def update_device_settings(self):
-        if self.datathread.contr:
-            self.datathread.contr.mobile_box_mode = self.settings_layout.checkbox_mobile_box_mode.isChecked()
-            self.datathread.contr.enable_half_y = self.settings_layout.checkbox_ymode.isChecked()
-            self.datathread.contr.roll_x_factor = -1 if self.settings_layout.checkbox_roll_x_factor.isChecked() else 1
-            self.datathread.contr.roll_y_factor = -1 if self.settings_layout.checkbox_roll_y_factor.isChecked() else 1
-            self.datathread.contr.enable_haptic = self.settings_layout.checkbox_enable_haptic.isChecked()
-            self.datathread.contr.invert_toggle = self.settings_layout.checkbox_invert_toggle.isChecked()
+    def current_settings(self):
+        return ControllerSettings.from_dict(self.settings_layout.get_state_dict())
+
+    def update_device_settings(self, *_):
+        """Send the panel's settings to the engine (whole object, replaced)."""
+        if self.is_connected():
+            self.engine.set_settings(self.engine_id, self.current_settings())
 
     def connect_object(self):
-        if len(self.device_collection.present_devices) == 0:
+        device = self.connection_layout.selected_device()
+        if device is None:
             raise Exception("No devices found, cannot connect. Try refreshing the list.")
 
-        controller_idx = self.connection_layout.combobox_ovr_objects.currentIndex()
         midi_port = self.connection_layout.combobox_midi_ports.currentText()
-
-        self.datathread.contr = self.device_collection.present_devices[controller_idx]
-        self.datathread.midiout = mido.open_output(midi_port)
-        self.datathread.midi_channel = self.connection_layout.combobox_midi_channels.currentIndex()
-        self.update_device_settings()
-        self.datathread.update_dicts()  # TODO: remove and initialize device with range dict from table
-        self.datathread.start()
+        channel = self.connection_layout.combobox_midi_channels.currentIndex()
+        self.engine.connect(self.engine_id, device.index, midi_port, channel, self.current_settings())
+        self._connected_device = device
 
         self.connection_layout.checkbox_isconnected.setChecked(True)
         self.title_update_requested.emit()
 
     def disconnect_objects(self):
-        if self.datathread.isRunning():
-            self.datathread.stop()
-
-        if self.datathread.midiout:
-            self.datathread.midiout.close()
-
-        self.datathread.midiout = None
-        self.datathread.contr = NoDevice()
+        self.engine.disconnect(self.engine_id)
+        self._connected_device = None
         self.connection_layout.checkbox_isconnected.setChecked(False)
 
         if self.settings_layout.checkbox_invert_toggle.isChecked():
@@ -141,19 +121,32 @@ class ControllerWidget(QtWidgets.QWidget):
 
     def cleanup(self):
         """Clean up resources when widget is being removed"""
-        if self.datathread.isRunning():
-            self.datathread.stop()
-        if self.datathread.midiout:
-            self.datathread.midiout.close()
+        self.engine.disconnect(self.engine_id)
+
+    def handle_engine_event(self, event):
+        """Called by the main window's event pump (GUI thread)."""
+        if event.kind == 'status':
+            self.update_status_text_edit(event.data)
+        elif event.kind == 'calibration':
+            self.settings_layout.update_ranges(event.data['range_dict'])
+        elif event.kind == 'connected' and not event.data and self.is_connected():
+            self.disconnect_objects()
+        elif event.kind == 'error':
+            self.update_status_text_edit(event.data)
+            if self.is_connected():
+                self.disconnect_objects()
+            exc = RuntimeError(event.data)
+            sys.excepthook(type(exc), exc, None)
 
     def get_state_dict(self, slot=None):
         calibration = {}
-        if not isinstance(self.datathread.contr, NoDevice):
+        cal = self.engine.get_calibration(self.engine_id)
+        if cal is not None and self._connected_device is not None:
             calibration = {
-                'device_model': self.datathread.contr.get_model(),
-                'device_serial': self.datathread.contr.get_serial(),
-                'range_dict': self.datathread.contr.range_dict,
-                'angle_offsets': self.datathread.contr.angle_offsets,
+                'device_model': self._connected_device.model,
+                'device_serial': self._connected_device.serial,
+                'range_dict': cal['range_dict'],
+                'angle_offsets': cal['angle_offsets'],
             }
 
         return {
@@ -189,8 +182,6 @@ class ControllerWidget(QtWidgets.QWidget):
         elif preset_name:
             self.settings_layout.apply_preset_name(preset_name)
 
-        self.datathread.update_dicts()
-
         connection_state = dict(state.get('connection', {}))
         calibration = state.get('calibration', {})
         if not connection_state.get('openvr_device'):
@@ -217,47 +208,25 @@ class ControllerWidget(QtWidgets.QWidget):
         return result
 
     def _apply_calibration_state(self, calibration_state):
-        if not calibration_state or isinstance(self.datathread.contr, NoDevice):
+        if not calibration_state or not self.is_connected():
             return
-
-        angle_offsets = calibration_state.get('angle_offsets')
-        if angle_offsets:
-            self.datathread.contr.angle_offsets = angle_offsets
-
-        range_dict = calibration_state.get('range_dict')
-        if range_dict:
-            self.datathread.contr.range_dict = range_dict
-            self.datathread.update_table_model_range_dict()
-
-    def update_sleep_time(self, value):
-        self.datathread.sleep_time = value / 1000.0  # Convert ms to seconds
+        cal = {k: calibration_state.get(k) for k in ('range_dict', 'angle_offsets')}
+        self.engine.set_calibration(self.engine_id, cal)
+        if cal['range_dict']:
+            self.settings_layout.update_ranges(cal['range_dict'])
 
     def update_active_mode_tolerance(self, value):
         tolerance = value / 100.0
         self.settings_layout.tolerance_value_label.setText(f"{tolerance:.2f}")
-        self.datathread.active_mode_tolerance = tolerance
-        if tolerance == 0.0:
-            self.datathread.active_mode_timeout = None
-            self.settings_layout.timeout_spinbox.setEnabled(False)
-        else:
-            self.settings_layout.timeout_spinbox.setEnabled(True)
-            self.datathread.active_mode_timeout = self.settings_layout.timeout_spinbox.value()
-
-    def update_active_mode_timeout(self, value):
-        if self.datathread.active_mode_tolerance > 0.0:
-            self.datathread.active_mode_timeout = value
+        self.settings_layout.timeout_spinbox.setEnabled(tolerance != 0.0)
 
     def update_status_text_edit(self, status):
         self.status_text_edit.setText(status)
 
-    def handle_datathread_exception(self, exception):
-        self.disconnect_objects()  # TODO: what happens when an exception is thrown here, could be confusing 
-        raise exception
-
     def get_controller_name(self):
         """Get the name of the connected controller for display purposes"""
-        if self.datathread.contr and hasattr(self.datathread.contr, '__str__'):
-            return str(self.datathread.contr)
+        if self._connected_device is not None:
+            return self._connected_device.label
         return "No Controller"
 
     def is_connected(self):

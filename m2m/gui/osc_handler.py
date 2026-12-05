@@ -1,4 +1,4 @@
-from PyQt5 import QtWidgets
+from PyQt5 import QtWidgets, QtCore
 import csv
 import os
 import threading
@@ -18,9 +18,13 @@ def _resolve_default_osc_csv_path():
     return None
 
 class OSCPresetLayout(QtWidgets.QVBoxLayout):
+    # OSC messages arrive on the server thread; this signal hands them to the GUI thread.
+    preset_requested = QtCore.pyqtSignal(str)
+
     def __init__(self, parent):
         super(OSCPresetLayout, self).__init__(parent)
         self.parent = parent
+        self.preset_requested.connect(self._select_preset, QtCore.Qt.QueuedConnection)
 
         # Horizontal layout for OSC address and port
         self.osc_address_port_layout = QtWidgets.QHBoxLayout()
@@ -167,7 +171,10 @@ class OSCPresetLayout(QtWidgets.QVBoxLayout):
             self.osc_thread = None
 
     def osc_message_handler(self, address, *args):
-        message = args[0]
+        # Server thread: do not touch widgets here.
+        self.preset_requested.emit(str(args[0]))
+
+    def _select_preset(self, message):
         for row in range(self.osc_preset_table.rowCount()):
             item = self.osc_preset_table.item(row, 0)
             if item and item.text() == message:

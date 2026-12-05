@@ -1,6 +1,7 @@
 import sys
 from PyQt5 import QtWidgets, QtCore
 import mido
+from m2m.gui import context
 
 class MidiListenerThread(QtCore.QThread):
     cc_received = QtCore.pyqtSignal(int, int)  # Signal to emit CC number and value
@@ -46,7 +47,7 @@ class MidiListenerWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QVBoxLayout(central_widget)
 
         self.midi_port_combobox = QtWidgets.QComboBox()
-        self.midi_port_combobox.addItems(mido.get_input_names())
+        self.midi_port_combobox.addItems(context.get().input_names())
         self.midi_port_combobox.currentTextChanged.connect(self.change_midi_port)
         layout.addWidget(self.midi_port_combobox)
 

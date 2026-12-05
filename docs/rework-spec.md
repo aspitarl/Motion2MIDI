@@ -66,10 +66,10 @@ m2m/core/
   - An optional resend interval (`resend_ms`, default off) is kept in case some device needs a stream.
 - Distance:
   - Computed in the same thread from the shared poses.
-  - The channel is set in `DistanceConfig.channel`, default 3 (channel 4, as today).
+  - The channel is set in `DistanceConfig.channel`, default 3 (channel 4, as today). The Distance panel has a channel box; snapshots store it as `distance_state.midi_channel` (1-16).
   - It also sends only on change.
 - Haptics: same rule as today (y CC above 40, at most every 11th y update).
-- **Commands in:** a thread-safe queue. Examples: `connect`, `disconnect`, `set_config`, `range_set(on)`, `set_distance`, `stop`. A config is replaced as a whole object, never edited in place from the UI thread.
+- **Commands in:** public methods (`connect`, `disconnect`, `set_settings`, `set_calibration`, `set_range_set(on, names)`, `set_distance`, `stop`) that take the engine lock, so they never run in the middle of a tick. (Built this way instead of a command queue: `connect` can then raise at once if the MIDI port will not open, as before.) A config is replaced as a whole object, never edited in place from the UI thread.
 - **Events out:** a queue the UI drains, for example:
   - `status(controller, text)`;
   - `values(controller, {dim: cc_value})`, rate-limited to about 30 per second for meters;
@@ -97,7 +97,7 @@ Unit tests in `tests/` pin each of these against the current formulas:
 ### 3.4 Files must keep loading
 - Every file in `m2m/settings/tracker_presets/` and `m2m/settings/snapshots/` loads into the new config objects.
 - Saving and loading again gives the same data. A test checks every file in the repo.
-- New fields are optional keys with defaults: `distance_state.channel`, `resend_ms`, and the UI layout state in Phase 2. `schema_version` stays 1.
+- New fields are optional keys with defaults: `distance_state.midi_channel`, `settings_data.resend_ms`, and the UI layout state in Phase 2. `schema_version` stays 1.
 
 ### 3.5 GUI changes in Phase 1 (minimal)
 - `ControllerWidget`, `DistanceLayout` and `MainWindow` stop touching threads.
@@ -120,6 +120,18 @@ Unit tests in `tests/` pin each of these against the current formulas:
   - range set, half-y, haptics, OSC preset switching and distance all work;
   - a saved snapshot reloads.
   - MIDI Monitor should show far fewer messages while holding still.
+
+### 3.7 Progress (2026-12-04)
+Built on `rework`; 54 tests pass (`tests/`), and the app starts with `--sim --fake-midi` offscreen. Not yet tried on the Beast.
+- `m2m/core`: `mapping`, `config`, `tracking`, `sim`, `midi_out`, `engine` (no Qt). `custom_mappings` unchanged.
+- Removed: `core/data_thread.py`, `core/openvr_utils.py` (a frozen copy is in `tests/legacy/` for the comparison tests), `gui/controller_window.py` and the `motion2midi-single` / `motion2midi-main` entry points, `test_embedded_controllers.py`.
+- Moved to `m2m/gui` because they drive widgets: `osc_handler.py`, `snapshot_manager.py`. OSC messages now reach the GUI thread through a queued signal.
+- New: `m2m/gui/context.py` (the engine and the port lists for all widgets); `motion2midi --sim` and `--fake-midi`.
+- Behaviour kept on purpose, flagged for later:
+  - Range set's angle zeroing gives 180 only for angles above 180 (`180 + 2a` otherwise). Copied as is from `set_angle_zeros`.
+  - A mapping row with CC 0 never sends (the old code treated 0 as off).
+  - Only a full trigger press gives 127 on the trigger CC.
+- Small differences: a zero-width range sends 0 instead of crashing the thread; with several controllers on one MIDI port, the port is opened once and shared.
 
 ## 4. Phase 2: the UI rework
 

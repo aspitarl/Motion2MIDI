@@ -1,32 +1,41 @@
-import os
-import sys
+import argparse
 import logging
+import sys
 
-from PyQt5 import QtWidgets, QtCore
-from PyQt5.QtGui import QIcon
+from PyQt5 import QtWidgets
 
-from m2m.gui.main_window import MainWindow
+from m2m.gui import context
 from m2m.gui.theme import apply_dark_theme
-from mido.backends import rtmidi  # pyinstaller
+from mido.backends import rtmidi  # noqa: F401  (pyinstaller needs this import)
 
-# Configure logging
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(levelname)s - %(message)s')
 
 
-def main():
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(prog='motion2midi')
+    p.add_argument('--sim', action='store_true',
+                   help='fake controllers instead of SteamVR (for testing without VR)')
+    p.add_argument('--fake-midi', action='store_true',
+                   help='fake MIDI ports; nothing is sent (for testing without loopMIDI)')
+    return p.parse_known_args(argv)[0]
+
+
+def main(argv=None):
+    args = parse_args(argv)
     app = QtWidgets.QApplication(sys.argv)
-    
     apply_dark_theme(app)
-    # Use the MainWindow with embedded controller widgets
+    context.init(sim=args.sim, fake_midi=args.fake_midi)
+
+    from m2m.gui.main_window import MainWindow
     main_window = MainWindow()
-
-    # Add two controller widgets by default
-
     main_window.show()
     main_window.window_manager_layout.add_controller_widget()
-    main_window.setWindowTitle("Motion2MIDI: Multi Device Window")
-    
-    sys.exit(app.exec_())
+    title = "Motion2MIDI: Multi Device Window"
+    main_window.setWindowTitle(title + (" (simulated controllers)" if args.sim else ""))
+
+    code = app.exec_()
+    context.shutdown()
+    sys.exit(code)
 
 
 if __name__ == '__main__':

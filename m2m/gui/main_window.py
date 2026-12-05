@@ -1,14 +1,15 @@
 import os
 import logging
+import pprint
 import sys
-import mido
 
 from PyQt5 import QtWidgets, QtCore
 from PyQt5.QtGui import QIcon
 
 from m2m.gui.layouts.distance_layout import DistanceLayout
-from m2m.core.osc_handler import OSCPresetLayout
-from m2m.core.snapshot_manager import SnapshotManager
+from m2m.gui import context
+from m2m.gui.osc_handler import OSCPresetLayout
+from m2m.gui.snapshot_manager import SnapshotManager
 from m2m.gui.layouts.window_manager import WindowManagerLayout
 from m2m.gui.widgets.midi_listener import MidiListenerWindow
 from m2m.gui.widgets.debug_console import DebugConsoleWindow
@@ -79,6 +80,26 @@ class MainWindow(QtWidgets.QMainWindow):
         # Set up the error logger
         self.error_logger = ErrorLogger(always_on_top=self.always_on_top_action.isChecked())
         sys.excepthook = self.error_logger.handle_exception
+
+        # Engine events (status, ranges, distance, errors) are handled here, on the GUI thread.
+        self.engine = context.get().engine
+        self._event_timer = QtCore.QTimer(self)
+        self._event_timer.timeout.connect(self.pump_engine_events)
+        self._event_timer.start(33)
+
+    def pump_engine_events(self):
+        by_id = {w.engine_id: w for w in self.window_manager_layout.controller_widgets.values()}
+        for event in self.engine.drain_events():
+            if event.name == 'distance':
+                self.distance_layout.handle_engine_event(event)
+            elif event.name in by_id:
+                by_id[event.name].handle_engine_event(event)
+            if event.kind in ('connected', 'error'):
+                self.update_title()
+        if self.debug_console_window.isVisible():
+            names = {w.engine_id: w.name for w in by_id.values()}
+            state = {names.get(k, k): v for k, v in self.engine.debug_state().items()}
+            self.debug_console_window.setText(pprint.pformat(state, indent=4, sort_dicts=False))
 
     def _get_snapshots_dir(self):
         snapshots_dir = os.path.join(script_path, '..', 'settings', 'snapshots')
@@ -249,12 +270,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def toggle_range_set_mode(self, checked):
         """Toggle range set mode for the selected controller widgets"""
-        for widget in self.window_manager_layout.get_targeted_controller_widgets():
-            if checked:
-                widget.datathread.active_mode_manual_bypass = True
-                widget.datathread.manual_range_set = checked
-            else:
-                widget.datathread.manual_range_set = checked
+        if checked:
+            ids = [w.engine_id for w in self.window_manager_layout.get_targeted_controller_widgets()]
+            self.engine.set_range_set(True, ids)
+        else:
+            self.engine.set_range_set(False)
 
     def toggle_midi_listener(self):
         """Toggle the MIDI listener window"""
@@ -269,7 +289,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if widget.is_connected():
                     current_output_port = widget.connection_layout.combobox_midi_ports.currentText()
                     current_output_port_base = current_output_port.split(' ')[0]
-                    input_ports = mido.get_input_names()
+                    input_ports = context.get().input_names()
                     for port in input_ports:
                         if port.startswith(current_output_port_base):
                             print(f"Found corresponding input port: {port}")
@@ -282,17 +302,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def toggle_debug_console(self):
         """Toggle the debug console window"""
+        # The event pump fills the console while it is visible.
         if self.debug_console_window.isVisible():
             self.debug_console_window.close()
-            # Disable debug for all controllers
-            for widget in self.window_manager_layout.controller_widgets.values():
-                widget.datathread.enable_debug = False
         else:
             self.debug_console_window.show()
-            # Enable debug for all controllers
-            for widget in self.window_manager_layout.controller_widgets.values():
-                widget.datathread.debug_signal.connect(self.debug_console_window.setText)
-                widget.datathread.enable_debug = True
 
     def show_about_dialog(self):
         """Show the about dialog"""

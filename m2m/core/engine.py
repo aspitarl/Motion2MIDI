@@ -43,6 +43,7 @@ class _Controller:
         self.last_pose = None          # pose when active mode last ended (mobile box)
         self.next_due = 0.0
         self.haptic_counter = 0
+        self.manual_range = False      # Range Set Mode menu toggle
         self.last_values_emit = 0.0
         self.values = {}
         self._reset_active()
@@ -71,7 +72,6 @@ class Engine:
         self.values_period = 1.0 / values_hz
         self.filter = ChangeFilter(clock)
         self.controllers = {}
-        self.manual_range = False
         self.distance = DistanceConfig()
         self._dist_sink = None
         self._dist_port = None
@@ -138,10 +138,12 @@ class Engine:
             return {'range_dict': copy.deepcopy(c.range_dict),
                     'angle_offsets': dict(c.angle_offsets)}
 
-    def set_range_set(self, on):
-        """The Range Set Mode menu toggle (all controllers)."""
+    def set_range_set(self, on, names=None):
+        """The Range Set Mode menu toggle, for the named controllers (default all)."""
         with self._lock:
-            self.manual_range = bool(on)
+            for name, c in self.controllers.items():
+                if names is None or name in names:
+                    c.manual_range = bool(on)
         self._wake.set()
 
     def set_distance(self, cfg):
@@ -164,6 +166,14 @@ class Engine:
         with self._lock:
             c = self.controllers.get(name)
             return c.mode if c else None
+
+    def debug_state(self):
+        """Per-controller snapshot for the debug console."""
+        with self._lock:
+            return {n: {'mode': c.mode, 'enable_send': c.enable_send, 'pose': dict(c.pose or {}),
+                        'values': dict(c.values), 'range_dict': copy.deepcopy(c.range_dict),
+                        'angle_offsets': dict(c.angle_offsets)}
+                    for n, c in self.controllers.items()}
 
     def drain_events(self):
         with self._lock:
@@ -258,7 +268,7 @@ class Engine:
         if pose is not None:
             c.pose = pose
         c.enable_send = inp['enable_send']
-        want_range = inp['button'] == mapping.RANGE_SET_BUTTON or self.manual_range
+        want_range = inp['button'] == mapping.RANGE_SET_BUTTON or c.manual_range
 
         if c.mode == IDLE:
             if want_range and pose is not None:
@@ -287,7 +297,7 @@ class Engine:
                                                    'angle_offsets': dict(c.angle_offsets)})
 
         elif c.mode == ACTIVE:
-            if self.manual_range:
+            if c.manual_range:
                 c.last_pose = c.pose
                 c.mode = IDLE
                 self._emit('status', c.name, "Active mode exited with manual bypass")

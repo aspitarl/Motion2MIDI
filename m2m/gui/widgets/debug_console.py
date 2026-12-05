@@ -15,7 +15,5 @@ class DebugConsoleWindow(QMainWindow):
         self.debug_console.setText(text)
 
     def closeEvent(self, event):
-        print("Closing debug console")
         self.hide()
-        self.parent.main_widget.datathread.enable_debug = False
         super().closeEvent(event)

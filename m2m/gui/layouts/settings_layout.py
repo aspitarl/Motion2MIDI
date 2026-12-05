@@ -25,6 +25,9 @@ def _preset_name_from_file(file_name):
 
 class SettingsLayout(QVBoxLayout):
 
+    # Emitted on every edit (table, checkboxes, spin boxes) and after a preset load.
+    settings_changed = QtCore.pyqtSignal()
+
     def __init__(self, parent, *args, **kwargs):
         super().__init__(*args, **kwargs)
         
@@ -312,6 +315,7 @@ class SettingsLayout(QVBoxLayout):
         self._preset_dirty_label.setVisible(False)
 
     def _on_settings_edited(self, *_):
+        self.settings_changed.emit()
         if self._tracking_suspended:
             return
         if self._loaded_preset_signature is None:
@@ -320,3 +324,14 @@ class SettingsLayout(QVBoxLayout):
         is_dirty = self._settings_signature(self.get_state_dict()) != self._loaded_preset_signature
         self._preset_dirty_label.setVisible(is_dirty)
 
+    def update_ranges(self, range_dict):
+        """Write min/max from a range set into the mapping table (rows that exist)."""
+        df_table = self.CC_grid_widget._table_model._data
+        for dim, r in range_dict.items():
+            matching_rows = df_table[df_table['dim'] == dim]
+            if not matching_rows.empty:
+                idx = matching_rows.index[0]
+                df_table.loc[idx, 'min_range'] = r['min']
+                df_table.loc[idx, 'max_range'] = r['max']
+        self.CC_grid_widget._table_model.set_new_data(df_table)
+        self._on_settings_edited()

@@ -3,16 +3,15 @@ from PyQt5 import QtWidgets
 from PyQt5.QtWidgets import QHBoxLayout, QVBoxLayout
 import re
 
-import mido
 from PyQt5.QtCore import pyqtSignal
 
-from . import midi_exclude_ports
+from m2m.gui import context
 
 class ConnectionLayout(QtWidgets.QVBoxLayout):
 
     combobox_selections_changed = pyqtSignal(name='combobox_selections_changed')
 
-    def __init__(self, device_collection, *args, **kwargs):
+    def __init__(self, *args, **kwargs):
 
         super().__init__(*args, **kwargs)
         
@@ -21,7 +20,7 @@ class ConnectionLayout(QtWidgets.QVBoxLayout):
         self.setContentsMargins(0, 0, 0, 0)
         self.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
 
-        self.dc = device_collection
+        self.devices = []              # DeviceInfo list shown in the combobox
         self._openvr_device_metadata = []
 
         section_layout = QHBoxLayout()
@@ -87,8 +86,7 @@ class ConnectionLayout(QtWidgets.QVBoxLayout):
         self.addLayout(connect_hlayout)
 
     def refresh_midi_ports(self):
-        available_ports = mido.get_output_names()
-        available_ports = [p for p in available_ports if not any([e in p for e in midi_exclude_ports])]
+        available_ports = context.get().output_names()
         self.combobox_midi_ports.clear()
         self.combobox_midi_ports.addItems(available_ports)
 
@@ -96,10 +94,10 @@ class ConnectionLayout(QtWidgets.QVBoxLayout):
         selected_index = self.combobox_ovr_objects.currentIndex()
         selected_device_model = None
         selected_device_serial = None
-        if 0 <= selected_index < len(self.dc.present_devices):
-            selected_device = self.dc.present_devices[selected_index]
-            selected_device_model = selected_device.get_model()
-            selected_device_serial = selected_device.get_serial()
+        if 0 <= selected_index < len(self.devices):
+            selected_device = self.devices[selected_index]
+            selected_device_model = selected_device.model
+            selected_device_serial = selected_device.serial
 
         return {
             'openvr_device': self.combobox_ovr_objects.currentText(),
@@ -190,19 +188,19 @@ class ConnectionLayout(QtWidgets.QVBoxLayout):
 
     def discover_openvr_objects(self):
 
-        self.dc.refresh_present_devices()
+        self.devices = context.get().engine.devices()
 
         self.combobox_ovr_objects.clear()
         self._openvr_device_metadata = []
         display_text = []
-        for device in self.dc.present_devices:
-            display = str(device)
+        for device in self.devices:
+            display = device.label
             display_text.append(display)
             self._openvr_device_metadata.append(
                 {
                     'display': display,
-                    'model': device.get_model(),
-                    'serial': device.get_serial(),
+                    'model': device.model,
+                    'serial': device.serial,
                 }
             )
         self.combobox_ovr_objects.addItems(display_text)
@@ -210,8 +208,7 @@ class ConnectionLayout(QtWidgets.QVBoxLayout):
     def select_midi_port_based_on_object(self):
         # convienience function to select the first midi port that matches the selected object (left or right)
         selected_ovr_object = self.combobox_ovr_objects.currentText().lower()
-        available_ports = mido.get_output_names()
-        all_ports = [p for p in available_ports if not any([e in p for e in midi_exclude_ports])]
+        all_ports = context.get().output_names()
 
         #TODO: simplifty and  coordinate with default naming from serial number in Device class
         if 'left controller' in selected_ovr_object:
@@ -226,6 +223,10 @@ class ConnectionLayout(QtWidgets.QVBoxLayout):
             filtered_ports = None
 
         # select the first port that matches the criteria
-        print(filtered_ports)
         if filtered_ports:
             self.combobox_midi_ports.setCurrentText(filtered_ports[0])
+
+    def selected_device(self):
+        """DeviceInfo for the selected entry, or None."""
+        i = self.combobox_ovr_objects.currentIndex()
+        return self.devices[i] if 0 <= i < len(self.devices) else None
