@@ -20,7 +20,7 @@ from m2m.core.config import DistanceConfig
 from m2m.core.midi_out import ChangeFilter, PortPool
 
 Event = namedtuple('Event', 'kind name data')
-# kinds: status (text), values ({dim: cc value}), calibration ({'range_dict','angle_offsets'}),
+# kinds: status (text), state ('idle'|'range'|'active'|'paused'), values ({dim: cc value}), calibration ({'range_dict','angle_offsets'}),
 #        distance ({'distance','cc'}), error (text), connected (bool)
 
 IDLE, RANGE, ACTIVE = 'idle', 'range', 'active'
@@ -276,10 +276,10 @@ class Engine:
                 c.angle_offsets = mapping.angle_zero_offsets(self._pose(c, raw))
                 pose = c.pose = self._pose(c, raw)
                 c.range_dict = mapping.new_range_dict(pose)
-                c.mode = RANGE
+                self._set_mode(c, RANGE)
                 self._emit('status', c.name, "Entering range set mode")
             elif pose is not None and inp['enable_send']:
-                c.mode = ACTIVE
+                self._set_mode(c, ACTIVE)
                 self._emit('status', c.name, "Active mode enabled")
                 if s.mobile_box_mode and c.last_pose is not None:
                     mapping.recentre_box(c.range_dict, pose, c.last_pose)
@@ -291,7 +291,7 @@ class Engine:
             if pose is not None:
                 mapping.grow_range_dict(c.range_dict, pose)
             if not want_range:
-                c.mode = IDLE
+                self._set_mode(c, IDLE)
                 self._emit('status', c.name, "Exiting range set mode")
                 self._emit('calibration', c.name, {'range_dict': copy.deepcopy(c.range_dict),
                                                    'angle_offsets': dict(c.angle_offsets)})
@@ -299,11 +299,11 @@ class Engine:
         elif c.mode == ACTIVE:
             if c.manual_range:
                 c.last_pose = c.pose
-                c.mode = IDLE
+                self._set_mode(c, IDLE)
                 self._emit('status', c.name, "Active mode exited with manual bypass")
             elif not inp['enable_send']:
                 c.last_pose = c.pose
-                c.mode = IDLE
+                self._set_mode(c, IDLE)
                 self._emit('status', c.name, "Active mode disabled")
             elif pose is not None:
                 self._active_step(c, pose, inp, now)
@@ -315,10 +315,13 @@ class Engine:
             c.last_change = now
             if not c.sending:
                 self._emit('status', c.name, "Data changed, resuming MIDI sending")
+            if not c.sending:
+                self._emit('state', c.name, ACTIVE)
             c.sending = True
         if c.sending and c.timeout is not None and now - c.last_change > c.timeout:
             c.sending = False
             self._emit('status', c.name, "No data change for timeout period, pausing MIDI sending")
+            self._emit('state', c.name, 'paused')
         if not c.sending:
             return
 
@@ -388,6 +391,10 @@ class Engine:
     def _fail(self, c, exc):
         self._emit('error', c.name, f"Error in {c.name}: {exc}")
         self._disconnect(c.name)
+
+    def _set_mode(self, c, mode):
+        c.mode = mode
+        self._emit('state', c.name, mode)
 
     def _emit(self, kind, name, data):
         self._events.append(Event(kind, name, data))

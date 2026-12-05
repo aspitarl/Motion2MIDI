@@ -139,7 +139,7 @@ Built on the Phase 1 core. Same PyQt5 and the same dark theme.
 
 ### 4.1 Principles
 - No fixed widths or heights except icons and small buttons. Layouts and size policies decide sizes.
-- The window is never resized from code, except restoring a saved geometry.
+- The window is never resized by hand-written arithmetic. Code only restores a saved geometry, or (View > Fit height, on by default) sets the height to Qt's own size hint after rows expand or collapse, docks show or hide, or Compact is toggled.
 - Panels are shown and hidden with `setVisible`, collapsible sections, or dock widgets. Qt does the sizing.
 - One source of truth per setting: the config object. Widgets display it.
 - The mapping table is a `QTableView` with a real model and delegates (spin boxes, check boxes), not a grid of separate widgets rebuilt on load.
@@ -177,6 +177,16 @@ Expanded controller (click ▸):
 - Every snapshot in the repo loads, including its layout.
 - An offscreen screenshot of the compact and expanded views goes to Lee for review.
 - Lee checks it on the Beast during a jam.
+
+### 4.4 Progress (2026-12-04)
+Built on `rework` before the Beast test of Phase 1 (Lee's call). 58 tests pass. Screenshots: `python tools/screenshots.py OUT_DIR` (offscreen, simulated controllers).
+- New: `gui/controller_row.py` (row header + expandable body + Advanced), `gui/mapping_model.py` (QTableView model and delegates, live value bars), `gui/widgets/meters.py` (state light, header meters), `gui/distance_panel.py`, `gui/paths.py`; `gui/main_window.py` rewritten (toolbar, rows, Distance/OSC/Log docks, Compact Ctrl+K, Fit height, QSettings).
+- Removed: `gui/layouts/` (connection, settings, distance, window manager), `widgets/controller_widget.py`, `widgets/pandas_grid.py`, `widgets/debug_console.py` (now the Log dock's Debug tab), `gui/snapshot_manager.py` (now in the main window). pandas is no longer used by the app.
+- Per-row Calibrate button = range set for that controller only; the toolbar Range set covers all.
+- Engine emits `state` events (idle, active, paused, range) for the light.
+- Snapshots: same schema 1; new UI state under `app_state.ui` (compact, expanded rows, dock layout). Older files load; their window size was for the old layout, so only the position is used.
+- Device names drop the trailing ': ' (old snapshots still match by serial or name).
+- Open for Lee: the look in general; whether the header should show more (preset name, a 'modified' mark); OSC to window-title switching (later item).
 
 ## 5. Decisions (Lee, 2026-12-04)
 1. Controllers are stacked as rows, as in the sketch.

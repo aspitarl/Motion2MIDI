@@ -1,391 +1,456 @@
-import os
+"""Main window: controllers stacked as rows, panels in docks, a compact mode.
+
+Layout rules (docs/rework-spec.md 4.1): no fixed pixel sizes; Qt's layouts
+decide sizes. The only code-driven resizes are (a) restoring a saved geometry
+and (b) "fit height", which sets the height to Qt's own size hint after rows
+expand or collapse (View > Fit height, on by default).
+"""
+import base64
+import json
 import logging
+import os
 import pprint
 import sys
+import time
 
-from PyQt5 import QtWidgets, QtCore
-from PyQt5.QtGui import QIcon
+from PyQt5 import QtCore, QtGui, QtWidgets
+from PyQt5.QtCore import Qt
 
-from m2m.gui.layouts.distance_layout import DistanceLayout
-from m2m.gui import context
+from m2m.gui import context, paths
+from m2m.gui.controller_row import ControllerRow
+from m2m.gui.distance_panel import DistancePanel
 from m2m.gui.osc_handler import OSCPresetLayout
-from m2m.gui.snapshot_manager import SnapshotManager
-from m2m.gui.layouts.window_manager import WindowManagerLayout
-from m2m.gui.widgets.midi_listener import MidiListenerWindow
-from m2m.gui.widgets.debug_console import DebugConsoleWindow
 from m2m.gui.widgets.error_dialog import ErrorLogger
+from m2m.gui.widgets.midi_listener import MidiListenerWindow
 from m2m.utils.about import show_about_dialog
 
-script_path = os.path.dirname(os.path.realpath(__file__))
+ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'icon', 'icon_multi.png')
+SCHEMA_VERSION = 1
+
 
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, parent=None):
-        super(MainWindow, self).__init__(parent)
-        
-        self.setWindowIcon(QIcon(os.path.join(script_path, 'icon/icon_multi.png')))
-        # Create a central widget and set a vertical layout
-        central_widget = QtWidgets.QWidget(self)
-        self.setCentralWidget(central_widget)
-        layout = QtWidgets.QVBoxLayout(central_widget)
-        
-        # Add WindowManagerLayout at the top
-        self.window_manager_layout = WindowManagerLayout(parent=self)
-        layout.addLayout(self.window_manager_layout)
+        super().__init__(parent)
+        self.setWindowIcon(QtGui.QIcon(ICON))
+        self.setWindowTitle('Motion2MIDI')
+        self.setDockOptions(QtWidgets.QMainWindow.AnimatedDocks | QtWidgets.QMainWindow.AllowTabbedDocks)
+        self.engine = context.get().engine
+        self.rows = []
+        self.compact = False
+        self._closing = False
+        self._docks_before_compact = []
 
-        # add splitter 
-        layout.addWidget(QtWidgets.QSplitter())
-        
-        # Add horizontal layout for controller widgets
-        self.controllers_widget = QtWidgets.QWidget()
-        self.controllers_layout = QtWidgets.QHBoxLayout(self.controllers_widget)
-        self.controllers_layout.setContentsMargins(5, 5, 5, 5)  # Compact margins
-        self.controllers_layout.setSpacing(5)  # Compact spacing between controllers
-        
-        layout.addWidget(self.controllers_widget)
-        
-        # Wrap DistanceLayout in a QWidget
-        self.distance_widget = QtWidgets.QWidget()
-        self.distance_layout = DistanceLayout(parent=self)
-        self.distance_widget.setLayout(self.distance_layout)
-        self.distance_widget.setVisible(False)  # Hide by default
-        layout.addWidget(self.distance_widget)
+        central = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(central)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(6)
+        self.rows_layout = QtWidgets.QVBoxLayout()
+        self.rows_layout.setSpacing(4)
+        v.addLayout(self.rows_layout)
+        self.distance_line = QtWidgets.QLabel('')
+        self.distance_line.setStyleSheet('color: #aaa')
+        self.distance_line.setVisible(False)
+        v.addWidget(self.distance_line)
+        v.addStretch(1)
+        self.setCentralWidget(central)
 
-        # Wrap OSC preset layout in a QWidget
-        self.osc_widget = QtWidgets.QWidget()
-        self.osc_preset_layout = OSCPresetLayout(parent=self)
-        self.osc_widget.setLayout(self.osc_preset_layout)
-        self.osc_widget.setVisible(False)  # Hide by default
-        layout.addWidget(self.osc_widget)
+        self._build_docks()
+        self._build_toolbar()
+        self._build_menus()
 
-        self.osc_preset_layout.osc_preset_table.itemSelectionChanged.connect(self.update_subwindow_settings)
-
-        #TODO: cannot get width to follow the table correctly
-        # Set initial width of the main window
-
-
-        # Create menu bar
-        self.create_menu_bar()
-        self.snapshot_manager = SnapshotManager(self)
-        self.last_snapshot_path = self._get_default_snapshot_path()
-        
-        # Initialize utility windows
         self.midi_listener_window = MidiListenerWindow(parent=self)
-        self.midi_listener_window.setWindowFlag(QtCore.Qt.WindowStaysOnTopHint, True)
+        self.midi_listener_window.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.midi_listener_window.hide()
 
-        self.debug_console_window = DebugConsoleWindow(parent=self)
-        self.debug_console_window.setWindowFlag(QtCore.Qt.WindowStaysOnTopHint, True)
-        self.debug_console_window.hide()
-        
-        # Set up the error logger
-        self.error_logger = ErrorLogger(always_on_top=self.always_on_top_action.isChecked())
+        self.error_logger = ErrorLogger(always_on_top=False)
         sys.excepthook = self.error_logger.handle_exception
 
-        # Engine events (status, ranges, distance, errors) are handled here, on the GUI thread.
-        self.engine = context.get().engine
         self._event_timer = QtCore.QTimer(self)
         self._event_timer.timeout.connect(self.pump_engine_events)
         self._event_timer.start(33)
 
-    def pump_engine_events(self):
-        by_id = {w.engine_id: w for w in self.window_manager_layout.controller_widgets.values()}
-        for event in self.engine.drain_events():
-            if event.name == 'distance':
-                self.distance_layout.handle_engine_event(event)
-            elif event.name in by_id:
-                by_id[event.name].handle_engine_event(event)
-            if event.kind in ('connected', 'error'):
-                self.update_title()
-        if self.debug_console_window.isVisible():
-            names = {w.engine_id: w.name for w in by_id.values()}
-            state = {names.get(k, k): v for k, v in self.engine.debug_state().items()}
-            self.debug_console_window.setText(pprint.pformat(state, indent=4, sort_dicts=False))
+    # ---------- building ----------
+    def _build_docks(self):
+        self.distance_panel = DistancePanel(lambda: list(self.rows))
+        self.distance_dock = self._dock('Distance', 'distanceDock', self.distance_panel)
 
-    def _get_snapshots_dir(self):
-        snapshots_dir = os.path.join(script_path, '..', 'settings', 'snapshots')
-        os.makedirs(snapshots_dir, exist_ok=True)
-        return snapshots_dir
+        osc_box = QtWidgets.QWidget()
+        self.osc_preset_layout = OSCPresetLayout(osc_box)
+        self.osc_preset_layout.osc_preset_table.itemSelectionChanged.connect(self._osc_selection_changed)
+        self.osc_preset_layout.preset_row_requested.connect(self.apply_osc_row)
+        self.osc_dock = self._dock('OSC presets', 'oscDock', osc_box)
 
-    def _get_default_snapshot_path(self):
-        return os.path.join(self._get_snapshots_dir(), 'program_state.snapshot.json')
+        tabs = QtWidgets.QTabWidget()
+        self.log_view = QtWidgets.QPlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(2000)
+        self.log_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
+        self.debug_view = QtWidgets.QPlainTextEdit()
+        self.debug_view.setReadOnly(True)
+        tabs.addTab(self.log_view, 'Log')
+        tabs.addTab(self.debug_view, 'Debug')
+        self.log_tabs = tabs
+        self.log_dock = self._dock('Log', 'logDock', tabs)
 
-    def _get_snapshot_dialog_default(self):
-        if self.last_snapshot_path and os.path.isdir(os.path.dirname(self.last_snapshot_path)):
-            return self.last_snapshot_path
-        return self._get_default_snapshot_path()
+        self.docks = [self.distance_dock, self.osc_dock, self.log_dock]
+        for d in self.docks:
+            self.addDockWidget(Qt.BottomDockWidgetArea, d)
+            d.hide()
+            d.visibilityChanged.connect(lambda _=None: self.request_fit())
 
-    def update_subwindow_settings(self):
-        selected_rows = self.osc_preset_layout.osc_preset_table.selectionModel().selectedRows()
-        if len(selected_rows) > 0:
-            selected_row = selected_rows[0].row()
-            selected_preset = self.osc_preset_layout.osc_preset_table.item(selected_row, 0).text()
-            logging.debug(f"Selected preset: {selected_preset}")
-            for widget_num, widget in enumerate(self.window_manager_layout.controller_widgets.values()):
-                table_preset_name_for_widget = self.osc_preset_layout.osc_preset_table.item(selected_row, widget_num + 1).text()
-                table_preset_name_for_widget = table_preset_name_for_widget.strip()
-                if not widget.settings_layout.apply_preset_name(table_preset_name_for_widget):
-                    logging.warning(f"Preset {table_preset_name_for_widget} not found in fileselect_combobox for controller widget {widget_num + 1}")
+    def _dock(self, title, name, widget):
+        d = QtWidgets.QDockWidget(title, self)
+        d.setObjectName(name)
+        d.setWidget(widget)
+        d.setFeatures(QtWidgets.QDockWidget.DockWidgetClosable | QtWidgets.QDockWidget.DockWidgetMovable
+                      | QtWidgets.QDockWidget.DockWidgetFloatable)
+        return d
 
-    def create_menu_bar(self):
-        menubar = self.menuBar()
-        file_menu = menubar.addMenu('File')
-
-        save_program_state_action = QtWidgets.QAction('Save Program State', self)
-        save_program_state_action.triggered.connect(self.save_program_state)
-        save_program_state_action.setShortcut('Ctrl+Shift+S')
-        file_menu.addAction(save_program_state_action)
-
-        load_program_state_action = QtWidgets.QAction('Load Program State', self)
-        load_program_state_action.triggered.connect(self.load_program_state)
-        load_program_state_action.setShortcut('Ctrl+Shift+L')
-        file_menu.addAction(load_program_state_action)
-
-        view_menu = menubar.addMenu('View')
-
-        self.always_on_top_action = QtWidgets.QAction('Always on Top', self, checkable=True)
-        self.always_on_top_action.triggered.connect(self.toggle_always_on_top)
-        self.always_on_top_action.setShortcut('Ctrl+T')
-        view_menu.addAction(self.always_on_top_action)
-
-        self.show_distance_layout_action = QtWidgets.QAction('Show Distance Layout', self, checkable=True)
-        self.show_distance_layout_action.triggered.connect(self.toggle_distance_layout)
-        self.show_distance_layout_action.setChecked(False)  # Not checked by default
-        self.show_distance_layout_action.setShortcut('Ctrl+D')  # Add keyboard shortcut
-        view_menu.addAction(self.show_distance_layout_action)
-
-        self.show_osc_layout_action = QtWidgets.QAction('Show OSC Layout', self, checkable=True)
-        self.show_osc_layout_action.triggered.connect(self.toggle_osc_layout)
-        self.show_osc_layout_action.setChecked(False)  # Not checked by default
-        self.show_osc_layout_action.setShortcut('Ctrl+O')  # Add keyboard shortcut
-        view_menu.addAction(self.show_osc_layout_action)
-
-        # Add Utility menu for controller-related features
-        utility_menu = menubar.addMenu('Utility')
-        
-        # Add 'Range Set Mode' action for selected controllers
-        self.range_set_action = QtWidgets.QAction('Range Set Mode (Selected Controllers)', self, checkable=True)
-        self.range_set_action.triggered.connect(self.toggle_range_set_mode)
+    def _build_toolbar(self):
+        tb = QtWidgets.QToolBar('Main')
+        tb.setObjectName('mainToolbar')
+        tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.addToolBar(Qt.TopToolBarArea, tb)
+        self.add_action = tb.addAction('+ Controller', self.add_controller)
+        self.compact_action = tb.addAction('Compact')
+        self.compact_action.setCheckable(True)
+        self.compact_action.setShortcut('Ctrl+K')
+        self.compact_action.setToolTip('Collapse everything to the smallest window (Ctrl+K)')
+        self.compact_action.toggled.connect(self.set_compact)
+        self.range_set_action = tb.addAction('Range set')
+        self.range_set_action.setCheckable(True)
         self.range_set_action.setShortcut('Ctrl+R')
-        utility_menu.addAction(self.range_set_action)
+        self.range_set_action.setToolTip('Range set for all connected controllers (Ctrl+R)')
+        self.range_set_action.toggled.connect(self.toggle_range_set_mode)
+        tb.addSeparator()
+        tb.addWidget(QtWidgets.QLabel(' Snapshot '))
+        self.snapshot_combo = QtWidgets.QComboBox()
+        self.snapshot_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+        self.refresh_snapshot_list()
+        tb.addWidget(self.snapshot_combo)
+        tb.addAction('Load', self.load_selected_snapshot)
+        tb.addAction('Save…', self.save_snapshot_dialog)
 
-        # Add MIDI Listener action
-        self.toggle_midi_listener_action = QtWidgets.QAction('Open/Close MIDI Listener', self)
-        self.toggle_midi_listener_action.triggered.connect(self.toggle_midi_listener)
-        self.toggle_midi_listener_action.setShortcut('Ctrl+M')
-        utility_menu.addAction(self.toggle_midi_listener_action)
+    def _build_menus(self):
+        mb = self.menuBar()
+        f = mb.addMenu('File')
+        f.addAction('Load snapshot…', self.load_snapshot_dialog, 'Ctrl+Shift+O')
+        f.addAction('Save snapshot…', self.save_snapshot_dialog, 'Ctrl+Shift+S')
+        f.addSeparator()
+        f.addAction('Quit', self.close, 'Ctrl+Q')
 
-        # Add Debug Console action
-        self.toggle_debug_console_action = QtWidgets.QAction('Open/Close Debug Console', self)
-        self.toggle_debug_console_action.triggered.connect(self.toggle_debug_console)
-        self.toggle_debug_console_action.setShortcut('Ctrl+Shift+D')  # Changed shortcut to avoid conflict
-        utility_menu.addAction(self.toggle_debug_console_action)
+        v = mb.addMenu('View')
+        v.addAction(self.compact_action)
+        v.addAction('Expand all', lambda: self.set_all_expanded(True))
+        v.addAction('Collapse all', lambda: self.set_all_expanded(False))
+        self.fit_action = v.addAction('Fit height to contents')
+        self.fit_action.setCheckable(True)
+        self.fit_action.setChecked(True)
+        v.addSeparator()
+        for d, key in ((self.distance_dock, 'Ctrl+D'), (self.osc_dock, 'Ctrl+O'), (self.log_dock, 'Ctrl+L')):
+            a = d.toggleViewAction()
+            a.setShortcut(key)
+            v.addAction(a)
+        v.addSeparator()
+        self.always_on_top_action = v.addAction('Always on top')
+        self.always_on_top_action.setCheckable(True)
+        self.always_on_top_action.setShortcut('Ctrl+T')
+        self.always_on_top_action.toggled.connect(self.toggle_always_on_top)
 
-        # Add Help menu
-        help_menu = menubar.addMenu('Help')
-        
-        about_action = QtWidgets.QAction('About', self)
-        about_action.triggered.connect(self.show_about_dialog)
-        help_menu.addAction(about_action)
+        u = mb.addMenu('Utility')
+        u.addAction(self.range_set_action)
+        u.addAction('MIDI listener', self.toggle_midi_listener, 'Ctrl+M')
 
-    def save_program_state(self):
-        default_path = self._get_snapshot_dialog_default()
-        file_path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self,
-            'Save Program State',
-            default_path,
-            'Motion2MIDI Snapshots (*.snapshot.json);;JSON Files (*.json)',
-        )
-        if not file_path:
+        h = mb.addMenu('Help')
+        h.addAction('About', lambda: show_about_dialog(self))
+
+    # ---------- controller rows ----------
+    def add_controller(self):
+        row = ControllerRow(f"Controller {len(self.rows) + 1}")
+        row.remove_requested.connect(self.remove_controller)
+        row.layout_changed.connect(self.request_fit)
+        row.log.connect(self.log_line)
+        # A new row picks the next device, so two rows start on two controllers.
+        if row.device_combo.count() > len(self.rows):
+            row.device_combo.setCurrentIndex(len(self.rows))
+        self.rows.append(row)
+        self.rows_layout.addWidget(row)
+        self._rows_changed()
+        return row
+
+    def remove_controller(self, row):
+        row.shutdown()
+        self.rows.remove(row)
+        self.rows_layout.removeWidget(row)
+        row.deleteLater()
+        for i, r in enumerate(self.rows, start=1):
+            r.set_name(f"Controller {i}")
+        self._rows_changed()
+
+    def _rows_changed(self):
+        self.distance_panel.set_controller_names([r.name for r in self.rows])
+        self.update_title()
+        self.request_fit()
+
+    def set_all_expanded(self, on):
+        for r in self.rows:
+            r.set_expanded(on)
+
+    # ---------- compact / fit ----------
+    def set_compact(self, on):
+        if self.compact_action.isChecked() != on:
+            self.compact_action.setChecked(on)
             return
+        self.compact = on
+        if on:
+            self._docks_before_compact = [d for d in self.docks if d.isVisible() and not d.isFloating()]
+            for d in self._docks_before_compact:
+                d.hide()
+            self.set_all_expanded(False)
+            QtCore.QTimer.singleShot(0, lambda: self.resize(self.minimumSizeHint().width(),
+                                                            self.sizeHint().height()))
+        else:
+            for d in self._docks_before_compact:
+                d.show()
+            self._docks_before_compact = []
+        self.request_fit()
 
-        self.snapshot_manager.save_to_file(file_path)
-        self.last_snapshot_path = file_path
-        QtWidgets.QMessageBox.information(self, 'Program State Saved', f'Saved program state to:\n{file_path}')
-
-    def load_program_state(self):
-        default_path = self._get_snapshot_dialog_default()
-        file_path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self,
-            'Load Program State',
-            default_path,
-            'Motion2MIDI Snapshots (*.snapshot.json);;JSON Files (*.json)',
-        )
-        if not file_path:
+    def request_fit(self):
+        if self._closing:
             return
+        if self.fit_action.isChecked() and not self.isMaximized():
+            QtCore.QTimer.singleShot(0, self._fit_height)
 
-        summary = self.snapshot_manager.load_from_file(file_path)
-        self.last_snapshot_path = file_path
-        QtWidgets.QMessageBox.information(self, 'Program State Loaded', self._format_snapshot_summary(summary))
+    def _fit_height(self):
+        if self._closing:
+            return
+        self.centralWidget().layout().activate()
+        self.layout().activate()
+        self.resize(max(self.width(), self.minimumSizeHint().width()), self.sizeHint().height())
 
-    def _format_snapshot_summary(self, summary):
-        lines = [
-            f"Controller slots in snapshot: {summary['controller_slots']}",
-            f"Connected after restore: {summary['connected_slots']}",
-            f"Left disconnected: {summary['disconnected_slots']}",
-        ]
+    # ---------- engine events ----------
+    def pump_engine_events(self):
+        by_id = {r.engine_id: r for r in self.rows}
+        for ev in self.engine.drain_events():
+            if ev.name == 'distance':
+                self.distance_panel.handle_engine_event(ev)
+                if ev.kind == 'distance':
+                    self.distance_line.setText(
+                        f"{self.distance_panel.summary()}   {ev.data['distance']:.2f} m → {ev.data['cc']}")
+            elif ev.name in by_id:
+                by_id[ev.name].handle_engine_event(ev)
+            if ev.kind in ('connected', 'error'):
+                self.update_title()
+        running = self.distance_panel.start.isChecked()
+        if self.distance_line.isVisibleTo(self) != running:
+            self.distance_line.setVisible(running)
+            self.request_fit()
+        if self.log_dock.isVisible() and self.log_tabs.currentWidget() is self.debug_view:
+            names = {r.engine_id: r.name for r in self.rows}
+            state = {names.get(k, k): v for k, v in self.engine.debug_state().items()}
+            self.debug_view.setPlainText(pprint.pformat(state, indent=2, sort_dicts=False))
 
-        if summary['missing_devices']:
-            lines.append("Missing devices: " + ", ".join(summary['missing_devices']))
-        if summary['missing_midi_ports']:
-            lines.append("Missing MIDI ports: " + ", ".join(summary['missing_midi_ports']))
-        if summary['errors']:
-            lines.append("Errors: " + "; ".join(summary['errors']))
+    def log_line(self, name, text):
+        self.log_view.appendPlainText(f"{time.strftime('%H:%M:%S')}  {name}: {text}")
 
-        return "\n".join(lines)
-
-    #TODO: this is not behaving as expected under multiple toggles
-    def toggle_distance_layout(self, checked):
-        # get the current height of the main window and distance widget
-        main_window_height = self.height()
-        distance_widget_height = self.distance_widget.height() 
-        self.distance_widget.setVisible(checked)
-        # set the height of the main window to the main window height - distance widget height
-        if checked:
-            default_distance_widget_height = 200
-            self.resize(self.width(), main_window_height + default_distance_widget_height)
-            self.distance_widget.setMinimumHeight(default_distance_widget_height)
-        else:
-            self.resize(self.width(), main_window_height - distance_widget_height)
-
-    def toggle_osc_layout(self, checked):
-        # get the current height of the main window and osc widget
-        main_window_height = self.height()
-        osc_widget_height = self.osc_widget.height()
-        self.osc_widget.setVisible(checked)
-        # set the height of the main window to the main window height - osc widget height
-        if checked:
-            default_osc_widget_height = 200
-            self.resize(self.width(), main_window_height + default_osc_widget_height)
-            self.osc_widget.setMinimumHeight(default_osc_widget_height)
-        else:
-            self.resize(self.width(), main_window_height - osc_widget_height)
+    # ---------- menu actions ----------
+    def toggle_range_set_mode(self, checked):
+        self.engine.set_range_set(checked)
+        for r in self.rows:
+            r.calibrate_button.blockSignals(True)
+            r.calibrate_button.setChecked(checked and r.is_connected())
+            r.calibrate_button.blockSignals(False)
 
     def toggle_always_on_top(self, checked):
-        if checked:
-            self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowStaysOnTopHint)
-        else:
-            self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowStaysOnTopHint)
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, checked)
         self.show()
         self.error_logger.always_on_top = checked
 
-    def toggle_range_set_mode(self, checked):
-        """Toggle range set mode for the selected controller widgets"""
-        if checked:
-            ids = [w.engine_id for w in self.window_manager_layout.get_targeted_controller_widgets()]
-            self.engine.set_range_set(True, ids)
-        else:
-            self.engine.set_range_set(False)
-
     def toggle_midi_listener(self):
-        """Toggle the MIDI listener window"""
-        if self.midi_listener_window.isVisible():
-            self.midi_listener_window.close()
-        else:
-            # Update controller reference before showing
-            self.midi_listener_window.update_controller_reference()
-            self.midi_listener_window.show()
-            # Try to find a corresponding input port for the first connected controller
-            for widget in self.window_manager_layout.controller_widgets.values():
-                if widget.is_connected():
-                    current_output_port = widget.connection_layout.combobox_midi_ports.currentText()
-                    current_output_port_base = current_output_port.split(' ')[0]
-                    input_ports = context.get().input_names()
-                    for port in input_ports:
-                        if port.startswith(current_output_port_base):
-                            print(f"Found corresponding input port: {port}")
-                            self.midi_listener_window.midi_port_combobox.setCurrentText(port)
-                    break
-            
-            self.activateWindow()
-            main_window_geometry = self.geometry()
-            self.midi_listener_window.move(main_window_geometry.right(), main_window_geometry.top())
+        w = self.midi_listener_window
+        if w.isVisible():
+            w.close()
+            return
+        if self.rows:
+            w.set_cc_numbers(self.rows[0].settings().cc_map().values())
+            port = self.rows[0].port_combo.currentText().split(' ')[0]
+            for p in context.get().input_names():
+                if port and p.startswith(port):
+                    w.midi_port_combobox.setCurrentText(p)
+        w.show()
+        g = self.geometry()
+        w.move(g.right(), g.top())
 
-    def toggle_debug_console(self):
-        """Toggle the debug console window"""
-        # The event pump fills the console while it is visible.
-        if self.debug_console_window.isVisible():
-            self.debug_console_window.close()
-        else:
-            self.debug_console_window.show()
+    def _osc_selection_changed(self):
+        rows = self.osc_preset_layout.osc_preset_table.selectionModel().selectedRows()
+        if rows:
+            self.apply_osc_row(rows[0].row())
 
-    def show_about_dialog(self):
-        """Show the about dialog"""
-        show_about_dialog(self)
-
-    def closeEvent(self, event):
-        # Clean up all controller widgets before closing
-        for i in range(self.controllers_layout.count()):
-            widget = self.controllers_layout.itemAt(i).widget()
-            if hasattr(widget, 'cleanup'):
-                widget.cleanup()
-        QtWidgets.QApplication.quit()  # Ensure the program exits when the control window is closed
-
-    def add_controller_widget(self, name):
-        """Add a new controller widget to the horizontal layout"""
-        from m2m.gui.widgets.controller_widget import ControllerWidget
-        controller_widget = ControllerWidget(name=name, parent=self)
-        controller_widget.title_update_requested.connect(self.update_title)
-        
-        # Add vertical line separator if not the first widget
-        if self.controllers_layout.count() > 0:
-            separator = QtWidgets.QFrame()
-            separator.setFrameShape(QtWidgets.QFrame.VLine)
-            separator.setFrameShadow(QtWidgets.QFrame.Sunken)
-            separator.setFixedWidth(2)
-            self.controllers_layout.addWidget(separator)
-        
-        self.controllers_layout.addWidget(controller_widget)
-        # Ensure the scroll area updates its size
-        self.controllers_widget.updateGeometry()
-        # Auto-resize window width to accommodate the new controller
-        self.adjustSize()
-        return controller_widget
-
-    def remove_controller_widget(self, widget):
-        """Remove a controller widget from the horizontal layout"""
-        widget.cleanup()
-        
-        # Find and remove the widget and its separator
-        index = -1
-        for i in range(self.controllers_layout.count()):
-            if self.controllers_layout.itemAt(i).widget() == widget:
-                index = i
-                break
-        
-        if index >= 0:
-            # Remove the widget
-            self.controllers_layout.removeWidget(widget)
-            widget.deleteLater()
-            
-            # Remove separator if exists (either before or after)
-            if index > 0:  # Remove separator before this widget
-                separator = self.controllers_layout.itemAt(index - 1).widget()
-                if isinstance(separator, QtWidgets.QFrame):
-                    self.controllers_layout.removeWidget(separator)
-                    separator.deleteLater()
-            elif self.controllers_layout.count() > 0:  # Remove separator after if this was first
-                separator = self.controllers_layout.itemAt(0).widget()
-                if isinstance(separator, QtWidgets.QFrame):
-                    self.controllers_layout.removeWidget(separator)
-                    separator.deleteLater()
-        
-        # Ensure the scroll area updates its size
-        self.controllers_widget.updateGeometry()
-        # Auto-resize window width to reflect the removal
-        self.adjustSize()
-
+    def apply_osc_row(self, table_row):
+        """Column 1 is the preset for Controller 1, column 2 for Controller 2, ..."""
+        t = self.osc_preset_layout.osc_preset_table
+        for i, r in enumerate(self.rows):
+            item = t.item(table_row, i + 1)
+            name = item.text().strip() if item else ''
+            if name and not r.load_preset(name):
+                logging.warning("Preset %s not found for %s", name, r.name)
 
     def update_title(self):
-        """Update the main window title based on connected controllers"""
-        connected_controllers = []
-        for i in range(self.controllers_layout.count()):
-            widget = self.controllers_layout.itemAt(i).widget()
-            if hasattr(widget, 'is_connected') and widget.is_connected():
-                connected_controllers.append(widget.get_controller_name())
-        
-        if connected_controllers:
-            title = f"Motion2MIDI Multi - {', '.join(connected_controllers)}"
+        connected = [r.device_label() for r in self.rows if r.is_connected()]
+        self.setWindowTitle('Motion2MIDI' + (' – ' + ', '.join(c.split(' (')[0] for c in connected)
+                                             if connected else ''))
+
+    # ---------- snapshots (schema 1; old files load) ----------
+    def refresh_snapshot_list(self):
+        cur = self.snapshot_combo.currentText()
+        self.snapshot_combo.clear()
+        self.snapshot_combo.addItems(paths.snapshot_names())
+        if cur:
+            self.snapshot_combo.setCurrentText(cur)
+
+    def build_snapshot(self):
+        g = self.geometry()
+        return {
+            'schema_version': SCHEMA_VERSION,
+            'controllers': [r.get_state_dict(slot=i) for i, r in enumerate(self.rows, start=1)],
+            'app_state': {
+                'geometry': {'x': g.x(), 'y': g.y(), 'width': g.width(), 'height': g.height()},
+                'show_distance_layout': self.distance_dock.isVisible(),
+                'show_osc_layout': self.osc_dock.isVisible(),
+                'always_on_top': self.always_on_top_action.isChecked(),
+                'range_set_mode': self.range_set_action.isChecked(),
+                # new in the reworked UI (older files simply lack these)
+                'ui': {
+                    'compact': self.compact,
+                    'expanded': [r.is_expanded() for r in self.rows],
+                    'dock_state': base64.b64encode(bytes(self.saveState())).decode('ascii'),
+                },
+            },
+            'distance_state': self.distance_panel.get_state_dict(),
+            'osc_state': self.osc_preset_layout.get_state_dict(),
+        }
+
+    def apply_snapshot(self, snap):
+        ctrls = snap.get('controllers', [])
+        while len(self.rows) < len(ctrls):
+            self.add_controller()
+        while len(self.rows) > len(ctrls):
+            self.remove_controller(self.rows[-1])
+        summary = {'controller_slots': len(ctrls), 'connected_slots': 0, 'disconnected_slots': 0,
+                   'missing_devices': [], 'missing_midi_ports': [], 'errors': []}
+        for r, st in zip(self.rows, ctrls):
+            try:
+                res = r.apply_state_dict(st)
+            except Exception as exc:
+                summary['errors'].append(f"{r.name}: {exc}")
+                continue
+            summary['connected_slots' if res['connected'] else 'disconnected_slots'] += 1
+            if not res['device_matched'] and res['requested_device']:
+                summary['missing_devices'].append(res['requested_device'])
+            if not res['midi_port_matched'] and res['requested_midi_port']:
+                summary['missing_midi_ports'].append(res['requested_midi_port'])
+            summary['errors'].extend(res['errors'])
+
+        d = self.distance_panel.apply_state_dict(snap.get('distance_state', {}))
+        if not d['midi_port_matched'] and d['requested_midi_port']:
+            summary['missing_midi_ports'].append(d['requested_midi_port'])
+        self.osc_preset_layout.apply_state_dict(snap.get('osc_state', {}))
+
+        app = snap.get('app_state', {})
+        ui = app.get('ui')
+        if ui:              # saved by this UI: restore docks, rows and the whole geometry
+            if ui.get('dock_state'):
+                self.restoreState(QtCore.QByteArray(base64.b64decode(ui['dock_state'])))
+            for r, on in zip(self.rows, ui.get('expanded', [])):
+                r.set_expanded(bool(on))
+            geo = app.get('geometry')
+            if geo:
+                self.setGeometry(geo['x'], geo['y'], geo['width'], geo['height'])
+            self.set_compact(bool(ui.get('compact')))
+        else:               # older file: its geometry was for the old layout; keep the position only
+            self.distance_dock.setVisible(bool(app.get('show_distance_layout')))
+            self.osc_dock.setVisible(bool(app.get('show_osc_layout')))
+            geo = app.get('geometry')
+            if geo:
+                self.move(geo['x'], geo['y'])
+            self.request_fit()
+        if self.always_on_top_action.isChecked() != bool(app.get('always_on_top')):
+            self.always_on_top_action.setChecked(bool(app.get('always_on_top')))
+        if self.range_set_action.isChecked() != bool(app.get('range_set_mode')):
+            self.range_set_action.setChecked(bool(app.get('range_set_mode')))
+        self.update_title()
+        return summary
+
+    def load_snapshot_file(self, path):
+        with open(path, encoding='utf-8') as fh:
+            snap = json.load(fh)
+        summary = self.apply_snapshot(snap)
+        name = os.path.basename(path)
+        if name.endswith(paths.SNAPSHOT_SUFFIX):
+            self.snapshot_combo.setCurrentText(name[:-len(paths.SNAPSHOT_SUFFIX)])
+        return summary
+
+    def load_selected_snapshot(self):
+        name = self.snapshot_combo.currentText()
+        if name:
+            self._report(self.load_snapshot_file(paths.snapshot_path(name)))
+
+    def load_snapshot_dialog(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+            self, 'Load snapshot', paths.SNAPSHOTS_DIR,
+            'Motion2MIDI Snapshots (*.snapshot.json);;JSON Files (*.json)')
+        if path:
+            self._report(self.load_snapshot_file(path))
+
+    def save_snapshot_dialog(self):
+        default = paths.snapshot_path(self.snapshot_combo.currentText() or 'program_state')
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, 'Save snapshot', default, 'Motion2MIDI Snapshots (*.snapshot.json);;JSON Files (*.json)')
+        if not path:
+            return
+        if not path.endswith('.json'):
+            path += paths.SNAPSHOT_SUFFIX
+        with open(path, 'w', encoding='utf-8') as fh:
+            json.dump(self.build_snapshot(), fh, indent=4)
+        self.refresh_snapshot_list()
+        name = os.path.basename(path)
+        if name.endswith(paths.SNAPSHOT_SUFFIX):
+            self.snapshot_combo.setCurrentText(name[:-len(paths.SNAPSHOT_SUFFIX)])
+        self.statusBar().showMessage(f"Saved {name}", 4000)
+
+    def _report(self, s):
+        problems = []
+        if s['missing_devices']:
+            problems.append('Missing devices: ' + ', '.join(s['missing_devices']))
+        if s['missing_midi_ports']:
+            problems.append('Missing MIDI ports: ' + ', '.join(s['missing_midi_ports']))
+        if s['errors']:
+            problems.append('Errors: ' + '; '.join(s['errors']))
+        msg = f"Loaded: {s['connected_slots']} of {s['controller_slots']} controllers connected"
+        if problems:
+            QtWidgets.QMessageBox.warning(self, 'Snapshot loaded with problems', msg + '\n\n' + '\n'.join(problems))
         else:
-            title = "Motion2MIDI Multi"
-        
-        self.setWindowTitle(title)
+            self.statusBar().showMessage(msg, 4000)
+
+    # ---------- window state ----------
+    def restore_window_settings(self):
+        s = QtCore.QSettings('Motion2MIDI', 'Motion2MIDI')
+        geo, state = s.value('geometry'), s.value('windowState')
+        if geo is not None:
+            self.restoreGeometry(geo)
+        if state is not None:
+            self.restoreState(state)
+
+    def closeEvent(self, event):
+        self._closing = True
+        s = QtCore.QSettings('Motion2MIDI', 'Motion2MIDI')
+        s.setValue('geometry', self.saveGeometry())
+        s.setValue('windowState', self.saveState())
+        self._event_timer.stop()
+        for r in self.rows:
+            r.shutdown()
+        self.osc_preset_layout.stop_osc_listener()
+        self.midi_listener_window.close()
+        super().closeEvent(event)
+        QtWidgets.QApplication.quit()

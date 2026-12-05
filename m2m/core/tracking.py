@@ -23,8 +23,9 @@ class DeviceInfo:
 
     @property
     def label(self):
-        """Same text the old combobox showed: 'Left Controller (Dev. 2): '."""
-        return "{} (Dev. {}): ".format(self.model, self.index)
+        """'Left Controller (Dev. 2)'. Old snapshots stored the same text with a trailing ': ',
+        and still match (by serial first, then by this text)."""
+        return "{} (Dev. {})".format(self.model, self.index)
 
 
 @dataclass

@@ -41,11 +41,9 @@ def apply_dark_theme(app):
             background-color: #2a82da; 
             border: 1px solid white; 
         }
-        QFrame { 
-            border: 2px solid #3d3d3d; 
-        } 
-        QLabel { 
-            border: none; 
+        QFrame#controllerRow {
+            border: 1px solid #4a4a4a;
+            border-radius: 4px;
         }
         QMenuBar::item {
             background-color: transparent;

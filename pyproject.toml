@@ -9,7 +9,7 @@ requires-python = ">=3.7"
 motion2midi = "m2m.app:main"
 
 [tool.setuptools]
-packages = ["m2m", "m2m.core", "m2m.gui", "m2m.gui.layouts", "m2m.gui.widgets", "m2m.utils"]
+packages = ["m2m", "m2m.core", "m2m.gui", "m2m.gui.widgets", "m2m.utils"]
 
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]

@@ -20,6 +20,8 @@ def _resolve_default_osc_csv_path():
 class OSCPresetLayout(QtWidgets.QVBoxLayout):
     # OSC messages arrive on the server thread; this signal hands them to the GUI thread.
     preset_requested = QtCore.pyqtSignal(str)
+    # A preset row was chosen by OSC; the main window applies it.
+    preset_row_requested = QtCore.pyqtSignal(int)
 
     def __init__(self, parent):
         super(OSCPresetLayout, self).__init__(parent)
@@ -178,8 +180,10 @@ class OSCPresetLayout(QtWidgets.QVBoxLayout):
         for row in range(self.osc_preset_table.rowCount()):
             item = self.osc_preset_table.item(row, 0)
             if item and item.text() == message:
+                self.osc_preset_table.blockSignals(True)
                 self.osc_preset_table.selectRow(row)
-                self.parent.update_subwindow_settings()
+                self.osc_preset_table.blockSignals(False)
+                self.preset_row_requested.emit(row)
                 break
 
 if __name__ == "__main__":

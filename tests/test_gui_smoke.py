@@ -1,4 +1,4 @@
-"""Offscreen GUI check: the main window runs on the engine with simulated controllers."""
+"""Offscreen checks of the reworked window with simulated controllers and fake MIDI ports."""
 import glob
 import json
 import os
@@ -20,16 +20,22 @@ SNAPSHOTS = sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(__file
 @pytest.fixture(scope='module')
 def window():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from m2m.gui.theme import apply_dark_theme
+    apply_dark_theme(app)
     hook = sys.excepthook
-    src = SimSource(script=True)
+    src = SimSource(script=False)
     ctx = context.init(fake_midi=True, source=src)
     from m2m.gui.main_window import MainWindow
     w = MainWindow()
+    w.osc_preset_layout.stop_osc_listener()        # no UDP port in tests
+    w.add_controller()
+    w.add_controller()
     w.show()
-    w.window_manager_layout.add_controller_widget()
-    w.window_manager_layout.add_controller_widget()
+    spin(app, 0.1)
     yield app, w, ctx, src
     w._event_timer.stop()
+    for r in w.rows:
+        r.shutdown()
     context.shutdown()
     sys.excepthook = hook
 
@@ -41,70 +47,127 @@ def spin(app, seconds):
         time.sleep(0.01)
 
 
-def test_connect_and_send(window):
+def test_rows_pick_different_devices(window):
     app, w, ctx, src = window
-    widgets = list(w.window_manager_layout.controller_widgets.values())
-    for i, cw in enumerate(widgets):
-        cw.connection_layout.combobox_ovr_objects.setCurrentIndex(i)
-        cw.connect_object()
+    assert [r.selected_device().serial for r in w.rows] == ['LHR-8A2F6CBD', 'LHR-FB867046']
+    assert 'Left Controller → Left Controller 3' in w.rows[0].summary.text()
+
+
+def test_connect_send_and_live_state(window):
+    app, w, ctx, src = window
+    for r in w.rows:
+        r.connect_button.click()
     for d in src.sim.values():
-        src.script = False
         d.touched = True
-    spin(app, 0.5)
-    assert all(cw.is_connected() for cw in widgets)
-    assert 'Active mode enabled' in widgets[0].status_text_edit.toPlainText() or \
-        ctx.engine.mode(widgets[0].engine_id) == 'active'
-    port = widgets[0].connection_layout.combobox_midi_ports.currentText()
-    assert ctx.engine.ports._ports[port].sent        # CCs went out
+        d.set_pose(0.0, 1.3, 0.1)
+    spin(app, 0.4)
+    r = w.rows[0]
+    assert r.is_connected() and r.light.state == 'active' and r.state_label.text() == 'active'
+    assert ctx.engine.ports._ports[r.port_combo.currentText()].sent
+    assert r.meters.values                      # header meters got values
+    assert 'Controller 1: Active mode enabled' in w.log_view.toPlainText()
 
 
 def test_settings_edit_reaches_engine(window):
     app, w, ctx, src = window
-    cw = list(w.window_manager_layout.controller_widgets.values())[0]
-    cw.settings_layout.checkbox_enable_haptic.setChecked(True)
-    spin(app, 0.05)
-    assert ctx.engine.controllers[cw.engine_id].settings.haptic is True
+    r = w.rows[0]
+    r.cb_haptic.setChecked(not r.cb_haptic.isChecked())
+    assert ctx.engine.controllers[r.engine_id].settings.haptic == r.cb_haptic.isChecked()
+    r.model.setData(r.model.index(0, 1), 99)          # CC of first row
+    assert 99 in ctx.engine.controllers[r.engine_id].settings.cc_map().values()
+    assert not r.dirty_label.isHidden()      # body is collapsed, so check the flag itself
 
 
-def test_range_set_menu_updates_table(window):
+def test_calibrate_button_updates_table(window):
     app, w, ctx, src = window
-    cw = list(w.window_manager_layout.controller_widgets.values())[0]
-    d = src.device(cw._connected_device.index)
+    r = w.rows[0]
+    d = src.device(r.selected_device().index)
     d.set_pose(0.1, 1.0, 0.1)
-    w.range_set_action.setChecked(True)
-    w.toggle_range_set_mode(True)
+    r.calibrate_button.setChecked(True)
     spin(app, 0.2)
+    assert r.light.state == 'range'
     d.set_pose(0.3, 1.4, 0.2)
     spin(app, 0.2)
-    w.range_set_action.setChecked(False)
-    w.toggle_range_set_mode(False)
+    r.calibrate_button.setChecked(False)
     spin(app, 0.3)
-    df = cw.settings_layout.CC_grid_widget._table_model._data
-    y = df[df['dim'] == 'y'].iloc[0]
-    assert y['min_range'] == pytest.approx(1.0) and y['max_range'] == pytest.approx(1.4)
+    rows = {x['dim']: x for x in r.model.rows()}
+    assert rows['y']['min_range'] == pytest.approx(1.0) and rows['y']['max_range'] == pytest.approx(1.4)
 
 
-def test_distance_panel(window):
+def test_distance_dock(window):
     app, w, ctx, src = window
-    dl = w.distance_layout
-    names = list(w.window_manager_layout.controller_widgets)
-    dl.window1_combobox.setCurrentText(names[0])
-    dl.window2_combobox.setCurrentText(names[1])
-    dl.midi_port_combobox.setCurrentText('Contr Distance 4')
-    dl.channel_spin.setValue(6)
-    dl.toggle_button.setChecked(True)
+    p = w.distance_panel
+    p.port.setCurrentText('Contr Distance 4')
+    p.channel.setValue(6)
+    p.start.setChecked(True)
     spin(app, 0.3)
-    assert dl.distance_label.text().startswith('Distance: ') and dl.distance_label.text() != 'Distance: '
     sent = ctx.engine.ports._ports['Contr Distance 4'].sent
     assert sent and all(ch == 5 for ch, _, _ in sent)
-    dl.toggle_button.setChecked(False)
+    assert w.distance_line.isVisible() and 'distance' in w.distance_line.text()
+    p.start.setChecked(False)
+
+
+def test_expand_collapse_does_not_drift(window):
+    app, w, ctx, src = window
+    w.set_all_expanded(False)
+    w.request_fit()
+    spin(app, 0.1)
+    h0 = w.height()
+    for _ in range(4):
+        w.rows[0].set_expanded(True)
+        spin(app, 0.1)
+        assert w.height() > h0
+        w.rows[0].set_expanded(False)
+        spin(app, 0.1)
+        assert w.height() == h0
+    for _ in range(3):
+        w.log_dock.show()
+        spin(app, 0.1)
+        w.log_dock.hide()
+        spin(app, 0.1)
+    assert w.height() == h0
+
+
+def test_compact_shrinks_and_restores_docks(window):
+    app, w, ctx, src = window
+    w.distance_dock.show()
+    w.set_all_expanded(True)
+    spin(app, 0.2)
+    big = w.size()
+    w.set_compact(True)
+    spin(app, 0.2)
+    assert w.height() < big.height()
+    assert not w.distance_dock.isVisible() and not any(r.is_expanded() for r in w.rows)
+    w.set_compact(False)
+    spin(app, 0.2)
+    assert w.distance_dock.isVisible()
+    w.distance_dock.hide()
+
+
+def test_snapshot_round_trip_with_layout(window):
+    app, w, ctx, src = window
+    w.rows[1].set_expanded(True)
+    spin(app, 0.1)
+    snap = json.loads(json.dumps(w.build_snapshot()))
+    assert snap['app_state']['ui']['expanded'] == [False, True]
+    w.rows[1].set_expanded(False)
+    w.apply_snapshot(snap)
+    spin(app, 0.1)
+    assert w.rows[1].is_expanded()
+    w.rows[1].set_expanded(False)
 
 
 @pytest.mark.parametrize('path', SNAPSHOTS, ids=os.path.basename)
 def test_every_snapshot_loads(window, path):
     app, w, ctx, src = window
-    summary = w.snapshot_manager.apply_snapshot(json.load(open(path, encoding='utf-8')))
-    spin(app, 0.1)
+    summary = w.load_snapshot_file(path)
+    spin(app, 0.05)
     assert summary['errors'] == []
-    saved = w.snapshot_manager.build_snapshot()
-    assert len(saved['controllers']) == summary['controller_slots']
+    assert len(w.rows) == summary['controller_slots']
+    saved = w.build_snapshot()
+    with open(path, encoding='utf-8') as fh:
+        orig = json.load(fh)
+    for a, b in zip(saved['controllers'], orig['controllers']):
+        assert a['preset_name'] == b['preset_name']
+        assert [r['dim'] for r in a['settings_data']['dataframe']] == \
+               [r['dim'] for r in b['settings_data']['dataframe']]

@@ -28,10 +28,12 @@ def main(argv=None):
 
     from m2m.gui.main_window import MainWindow
     main_window = MainWindow()
+    main_window.restore_window_settings()
+    main_window.add_controller()
+    if args.sim:
+        main_window.add_controller()
+        main_window.statusBar().showMessage("Simulated controllers (--sim)")
     main_window.show()
-    main_window.window_manager_layout.add_controller_widget()
-    title = "Motion2MIDI: Multi Device Window"
-    main_window.setWindowTitle(title + (" (simulated controllers)" if args.sim else ""))
 
     code = app.exec_()
     context.shutdown()
