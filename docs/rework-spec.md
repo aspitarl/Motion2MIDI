@@ -1,7 +1,7 @@
 # Motion2MIDI rework: spec
 
 Branch: `rework`, started from `main` at `293eefc` (tag `state-2026-05-before-claude`, the May 2026 state).
-Status: draft, 2026-12-04. Phase 1 is agreed. The Phase 2 layout needs Lee's answers to the questions in section 5.
+Status: 2026-12-04. Phase 1 and Phase 2 agreed (section 5). Phase 1 in progress.
 
 ## 1. Goals
 
@@ -166,12 +166,12 @@ Expanded controller (click ▸):
 - An offscreen screenshot of the compact and expanded views goes to Lee for review.
 - Lee checks it on the Beast during a jam.
 
-## 5. Open questions for Lee
-1. Should controllers be stacked as rows (the sketch) or side by side, as today?
-2. In compact view during a show, what must stay visible? Connected and active lights, live values, the current preset, anything else?
-3. Is OSC preset switching from Ableton used live? It stays either way. Should its dock start hidden?
-4. Should the old separate single-controller window (`controller_window.py`, the `motion2midi-single` entry point) stay, or go?
-5. Stay on PyQt5? Recommendation: yes, for now. The build script works, and PySide6 can come later.
+## 5. Decisions (Lee, 2026-12-04)
+1. Controllers are stacked as rows, as in the sketch.
+2. Compact view contents: start from the sketch and iterate.
+3. OSC is used to switch presets when Ableton switches sets. It may be replaced by watching Live's window title, as mididash does (or the other way round). Phase 2 keeps OSC in a dock that starts hidden; title watching is a later item.
+4. The single-controller window (`controller_window.py`, `motion2midi-single`) is to go. The multi-controller window has proven fine. It is left untouched in Phase 1 and removed in Phase 2.
+5. Stay on PyQt5.
 
 ## 6. Working notes
 - Tests: a plain venv with numpy, pandas, mido, python-rtmidi, PyQt5 and pytest, and no openvr. Run them with `QT_QPA_PLATFORM=offscreen`.

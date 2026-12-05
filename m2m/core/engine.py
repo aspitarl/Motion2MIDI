@@ -1,0 +1,383 @@
+"""The engine: one worker thread runs every controller and the distance output.
+
+The UI calls the public methods (any thread). They take the engine lock, so
+they never run in the middle of a tick. Settings are immutable objects that are
+replaced whole. The engine reports back through events (drain_events()).
+
+Per controller, the states are the same as the old DataThread:
+  idle -> range (B held, or the Range Set menu toggle) -> idle
+  idle -> active (trackpad touched, or not touched with invert toggle) -> idle
+  active: sending, or paused after no motion for the timeout.
+New: a CC is only sent when its value changes (all CCs once on activation).
+"""
+import copy
+import threading
+import time
+from collections import namedtuple
+
+from m2m.core import mapping
+from m2m.core.config import DistanceConfig
+from m2m.core.midi_out import ChangeFilter, PortPool
+
+Event = namedtuple('Event', 'kind name data')
+# kinds: status (text), values ({dim: cc value}), calibration ({'range_dict','angle_offsets'}),
+#        distance ({'distance','cc'}), error (text), connected (bool)
+
+IDLE, RANGE, ACTIVE = 'idle', 'range', 'active'
+
+
+class _Controller:
+    def __init__(self, name, device_index, port, sink, channel, settings):
+        self.name = name
+        self.device_index = device_index
+        self.port = port
+        self.sink = sink
+        self.channel = channel
+        self.settings = settings
+        self.range_dict = settings.range_rows()
+        self.range_dict.setdefault('trigger', {'min': 0, 'max': 1})
+        self.angle_offsets = {'yaw': 0, 'pitch': 0, 'roll': 0}
+        self.mode = IDLE
+        self.pose = None
+        self.enable_send = False
+        self.last_pose = None          # pose when active mode last ended (mobile box)
+        self.next_due = 0.0
+        self.haptic_counter = 0
+        self.last_values_emit = 0.0
+        self.values = {}
+        self._reset_active()
+
+    def _reset_active(self):
+        self.last_sent_pose = None
+        self.last_change = 0.0
+        self.sending = True
+        self.force_next = True
+
+    @property
+    def interval(self):
+        return max(1, self.settings.send_interval_ms) / 1000.0
+
+    @property
+    def timeout(self):
+        s = self.settings
+        return None if s.timeout_tolerance == 0 else s.timeout_s
+
+
+class Engine:
+    def __init__(self, source, port_pool=None, clock=time.monotonic, values_hz=30):
+        self.source = source
+        self.ports = port_pool or PortPool()
+        self.clock = clock
+        self.values_period = 1.0 / values_hz
+        self.filter = ChangeFilter(clock)
+        self.controllers = {}
+        self.manual_range = False
+        self.distance = DistanceConfig()
+        self._dist_sink = None
+        self._dist_port = None
+        self._dist_poses = [None, None]
+        self._dist_next = 0.0
+        self._events = []
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self._thread = None
+        self._running = False
+
+    # ---------- public API (any thread) ----------
+
+    def devices(self):
+        with self._lock:
+            return self.source.devices()
+
+    def connect(self, name, device_index, port, channel, settings, calibration=None):
+        """Start sending for one controller. Raises if the MIDI port cannot be opened."""
+        with self._lock:
+            if name in self.controllers:
+                self._disconnect(name)
+            sink = self.ports.acquire(port)
+            c = _Controller(name, device_index, port, sink, channel, settings)
+            if calibration:
+                self._apply_calibration(c, calibration)
+            c.next_due = self.clock()
+            self.controllers[name] = c
+            self._emit('connected', name, True)
+            self._emit('status', name, "Data thread started")
+        self._wake.set()
+
+    def disconnect(self, name):
+        with self._lock:
+            self._disconnect(name)
+
+    def set_settings(self, name, settings):
+        with self._lock:
+            c = self.controllers.get(name)
+            if c is None:
+                return
+            c.settings = settings
+            if c.mode != RANGE:
+                # Table ranges win, as before (dims not in the table are kept).
+                c.range_dict.update(settings.range_rows())
+
+    def set_channel(self, name, channel):
+        with self._lock:
+            if name in self.controllers:
+                self.controllers[name].channel = channel
+
+    def set_calibration(self, name, calibration):
+        with self._lock:
+            c = self.controllers.get(name)
+            if c is not None:
+                self._apply_calibration(c, calibration)
+
+    def get_calibration(self, name):
+        """{'range_dict', 'angle_offsets'} copy, or None if not connected."""
+        with self._lock:
+            c = self.controllers.get(name)
+            if c is None:
+                return None
+            return {'range_dict': copy.deepcopy(c.range_dict),
+                    'angle_offsets': dict(c.angle_offsets)}
+
+    def set_range_set(self, on):
+        """The Range Set Mode menu toggle (all controllers)."""
+        with self._lock:
+            self.manual_range = bool(on)
+        self._wake.set()
+
+    def set_distance(self, cfg):
+        with self._lock:
+            if cfg.port != self._dist_port or not cfg.enabled:
+                self._close_distance_port()
+            if cfg.enabled and cfg.port and self._dist_sink is None:
+                self._dist_sink = self.ports.acquire(cfg.port)
+                self._dist_port = cfg.port
+            if (cfg.controller_a, cfg.controller_b) != (self.distance.controller_a, self.distance.controller_b):
+                self._dist_poses = [None, None]
+            self.distance = cfg
+        self._wake.set()
+
+    def is_connected(self, name):
+        with self._lock:
+            return name in self.controllers
+
+    def mode(self, name):
+        with self._lock:
+            c = self.controllers.get(name)
+            return c.mode if c else None
+
+    def drain_events(self):
+        with self._lock:
+            ev, self._events = self._events, []
+        return ev
+
+    def start(self):
+        if self._thread is not None:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, name='m2m-engine', daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._running = False
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+            self._thread = None
+        with self._lock:
+            for name in list(self.controllers):
+                self._disconnect(name)
+            self._close_distance_port()
+            self.ports.close_all()
+            self.source.close()
+
+    # ---------- worker ----------
+
+    def _loop(self):
+        while self._running:
+            with self._lock:
+                wait = self._time_to_next(self.clock())
+            if wait > 0:
+                self._wake.wait(wait)
+            self._wake.clear()
+            if not self._running:
+                break
+            self.tick()
+
+    def _time_to_next(self, now):
+        dues = [c.next_due for c in self.controllers.values()]
+        if self.distance.enabled and self._dist_sink is not None:
+            dues.append(self._dist_next)
+        if not dues:
+            return 0.1
+        return max(0.0, min(dues) - now)
+
+    def tick(self, now=None):
+        """Run whatever is due. Called by the worker thread, or directly by tests."""
+        with self._lock:
+            now = self.clock() if now is None else now
+            due = [c for c in self.controllers.values() if c.next_due <= now]
+            dist_due = (self.distance.enabled and self._dist_sink is not None
+                        and self._dist_next <= now)
+            if not due and not dist_due:
+                return
+            try:
+                poses = self.source.poll()
+            except Exception as exc:
+                for c in due:
+                    self._fail(c, exc)
+                return
+            for c in due:
+                try:
+                    self._step(c, poses, now)
+                except Exception as exc:
+                    self._fail(c, exc)
+                    continue
+                c.next_due += c.interval
+                if c.next_due <= now:
+                    c.next_due = now + c.interval
+            if dist_due:
+                try:
+                    self._distance_step()
+                except Exception as exc:
+                    self._emit('error', 'distance', f"Distance: {exc}")
+                self._dist_next = now + max(1, self.distance.interval_ms) / 1000.0
+
+    # ---------- controller state machine ----------
+
+    def _pose(self, c, raw):
+        s = c.settings
+        return mapping.pose_from_raw(raw.matrix, raw.velocity, c.angle_offsets,
+                                     -1 if s.roll_x_flip else 1, -1 if s.roll_y_flip else 1)
+
+    def _step(self, c, poses, now):
+        s = c.settings
+        r = self.source.read_input(c.device_index)
+        inp = mapping.input_state(r.trigger, r.trackpad_touched, r.buttons_pressed, s.invert_toggle)
+        raw = poses.get(c.device_index)
+        pose = self._pose(c, raw) if raw is not None else None
+        if pose is not None:
+            c.pose = pose
+        c.enable_send = inp['enable_send']
+        want_range = inp['button'] == mapping.RANGE_SET_BUTTON or self.manual_range
+
+        if c.mode == IDLE:
+            if want_range and pose is not None:
+                c.angle_offsets = {'yaw': 0, 'pitch': 0, 'roll': 0}
+                c.angle_offsets = mapping.angle_zero_offsets(self._pose(c, raw))
+                pose = c.pose = self._pose(c, raw)
+                c.range_dict = mapping.new_range_dict(pose)
+                c.mode = RANGE
+                self._emit('status', c.name, "Entering range set mode")
+            elif pose is not None and inp['enable_send']:
+                c.mode = ACTIVE
+                self._emit('status', c.name, "Active mode enabled")
+                if s.mobile_box_mode and c.last_pose is not None:
+                    mapping.recentre_box(c.range_dict, pose, c.last_pose)
+                c._reset_active()
+                c.last_change = now
+                self._active_step(c, pose, inp, now)
+
+        elif c.mode == RANGE:
+            if pose is not None:
+                mapping.grow_range_dict(c.range_dict, pose)
+            if not want_range:
+                c.mode = IDLE
+                self._emit('status', c.name, "Exiting range set mode")
+                self._emit('calibration', c.name, {'range_dict': copy.deepcopy(c.range_dict),
+                                                   'angle_offsets': dict(c.angle_offsets)})
+
+        elif c.mode == ACTIVE:
+            if self.manual_range:
+                c.last_pose = c.pose
+                c.mode = IDLE
+                self._emit('status', c.name, "Active mode exited with manual bypass")
+            elif not inp['enable_send']:
+                c.last_pose = c.pose
+                c.mode = IDLE
+                self._emit('status', c.name, "Active mode disabled")
+            elif pose is not None:
+                self._active_step(c, pose, inp, now)
+
+    def _active_step(self, c, pose, inp, now):
+        s = c.settings
+        if mapping.pose_changed(pose, c.last_sent_pose, s.timeout_tolerance):
+            c.last_sent_pose = dict(pose)
+            c.last_change = now
+            if not c.sending:
+                self._emit('status', c.name, "Data changed, resuming MIDI sending")
+            c.sending = True
+        if c.sending and c.timeout is not None and now - c.last_change > c.timeout:
+            c.sending = False
+            self._emit('status', c.name, "No data change for timeout period, pausing MIDI sending")
+        if not c.sending:
+            return
+
+        trigger = inp['trigger']
+        inverts = s.invert_map()
+        resend_s = s.resend_ms / 1000.0 if s.resend_ms else None
+        for dim, cc in s.cc_map().items():
+            if dim != 'trigger' and (dim not in pose or dim not in c.range_dict):
+                continue
+            value = mapping.scale_value(dim, pose, trigger, c.range_dict,
+                                        invert=inverts.get(dim, False), enable_half_y=s.half_y_mode)
+            if dim == 'y' and s.haptic:
+                c.haptic_counter += 1
+                if c.haptic_counter > 10 and value > 40:
+                    self.source.haptic(c.device_index, int(value - 40) * 30)
+                    c.haptic_counter = 0
+            self.filter.send(c.sink, c.channel, cc, value, force=c.force_next, resend_s=resend_s)
+            c.values[dim] = value
+        c.force_next = False
+        if now - c.last_values_emit >= self.values_period:
+            c.last_values_emit = now
+            self._emit('values', c.name, dict(c.values))
+
+    # ---------- distance ----------
+
+    def _distance_step(self):
+        d = self.distance
+        a, b = self.controllers.get(d.controller_a), self.controllers.get(d.controller_b)
+        if a is None or b is None:
+            return
+        if a.enable_send or b.enable_send or not (d.require_a and d.require_b):
+            if a.enable_send or not d.require_a:
+                self._dist_poses[0] = a.pose
+            if b.enable_send or not d.require_b:
+                self._dist_poses[1] = b.pose
+            pa, pb = self._dist_poses
+            if pa is None or pb is None:
+                return
+            dist, cc = mapping.distance_cc(pa, pb, d.range_m, d.invert)
+            self.filter.send(self._dist_sink, d.channel, d.cc, cc)
+            self._emit('distance', 'distance', {'distance': dist, 'cc': cc})
+
+    # ---------- helpers ----------
+
+    def _apply_calibration(self, c, cal):
+        if cal.get('angle_offsets'):
+            c.angle_offsets = dict(cal['angle_offsets'])
+        if cal.get('range_dict'):
+            c.range_dict = copy.deepcopy(cal['range_dict'])
+
+    def _disconnect(self, name):
+        c = self.controllers.pop(name, None)
+        if c is None:
+            return
+        self.filter.forget(c.port)
+        self.ports.release(c.port)
+        self._emit('connected', name, False)
+        self._emit('status', name, "Data thread stopped")
+
+    def _close_distance_port(self):
+        if self._dist_sink is not None:
+            self.filter.forget(self._dist_port)
+            self.ports.release(self._dist_port)
+        self._dist_sink = None
+        self._dist_port = None
+
+    def _fail(self, c, exc):
+        self._emit('error', c.name, f"Error in {c.name}: {exc}")
+        self._disconnect(c.name)
+
+    def _emit(self, kind, name, data):
+        self._events.append(Event(kind, name, data))
