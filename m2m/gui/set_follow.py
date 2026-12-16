@@ -1,7 +1,8 @@
 """Watch Ableton Live's window title and report the open set (Windows; idle elsewhere).
 
-The title is read on a worker thread every 2 seconds, so the window never stalls on `tasklist`.
-`set_changed` fires on the GUI thread when the set name changes.
+The window titles are read once a second on a worker thread (EnumWindows, about a millisecond).
+`set_changed` fires on the GUI thread when the set name changes; `checked` after every read, with the
+set name or '' when no Live window was found, so the window can show that it is looking.
 """
 import threading
 
@@ -9,11 +10,12 @@ from PyQt5 import QtCore
 
 from m2m.core import live_set
 
-POLL_MS = 2000
+POLL_MS = 1000
 
 
 class SetWatcher(QtCore.QObject):
     set_changed = QtCore.pyqtSignal(str)
+    checked = QtCore.pyqtSignal(str)
     _found = QtCore.pyqtSignal(str)
 
     def __init__(self, parent=None, reader=live_set.current_set):
@@ -32,6 +34,11 @@ class SetWatcher(QtCore.QObject):
     def stop(self):
         self._timer.stop()
 
+    def check_now(self):
+        """Read the title right away and report the set even if it hasn't changed."""
+        self._last = None
+        self._poll()
+
     def _poll(self):
         if self._busy:
             return
@@ -44,10 +51,10 @@ class SetWatcher(QtCore.QObject):
         except Exception:  # never let the watcher take the app down
             name = None
         self._busy = False
-        if name:
-            self._found.emit(name)
+        self._found.emit(name or '')
 
     def _on_found(self, name):
-        if name != self._last:
+        self.checked.emit(name)
+        if name and name != self._last:
             self._last = name
             self.set_changed.emit(name)

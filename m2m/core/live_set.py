@@ -8,7 +8,6 @@ program agrees on the set name (Music-notes `docs/preset-following-spec.md`):
 """
 import csv
 import io
-import subprocess
 import sys
 
 LIVE = 'Ableton Live'
@@ -59,22 +58,51 @@ def find_name(set_name, names):
     return None
 
 
-def read_live_titles():
-    """Windows only: Live window titles via tasklist, with no console window. [] elsewhere or on error."""
+def set_from_window_titles(titles):
+    """The set name in a list of window titles: the first that is a Live main window. Nothing may
+    follow Live's own name, so a browser tab "Docs - Ableton Live 12 Suite - Firefox" doesn't count.
+    Same rule as harmkit's set_from_window_titles."""
+    for t in titles:
+        idx = t.find(' - ' + LIVE)
+        if idx < 0:
+            continue
+        rest = t[idx + 3:].split(' [')[0]
+        if ' - ' in rest:
+            continue
+        name = set_name_from_title(t)
+        if name:
+            return name
+    return None
+
+
+def visible_window_titles():
+    """Titles of the visible top-level windows (Windows, EnumWindows: about a millisecond).
+    `tasklist /v` took 10-30 s on Lee's PCs and ran past the old 10 s timeout, so nothing was found
+    (2026-12-15). [] on other systems."""
     if not sys.platform.startswith('win'):
         return []
-    try:
-        out = subprocess.run(['tasklist', '/v', '/fo', 'csv', '/nh'], capture_output=True, text=True,
-                             timeout=10, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return ableton_titles_from_tasklist(out)
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    titles = []
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def collect(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                if user32.GetWindowTextW(hwnd, buf, n + 1) > 0:
+                    titles.append(buf.value)
+        return True
+
+    user32.EnumWindows(proc(collect), 0)
+    return titles
 
 
 def current_set():
     """The open Live set name, or None."""
-    for title in read_live_titles():
-        name = set_name_from_title(title)
-        if name:
-            return name
-    return None
+    try:
+        return set_from_window_titles(visible_window_titles())
+    except Exception:
+        return None

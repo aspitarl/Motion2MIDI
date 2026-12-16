@@ -28,3 +28,10 @@ def test_untitled_and_case_insensitive_names():
     assert not ls.is_untitled("Alias")
     assert ls.find_name("Funky Bass", ["alias", "funky bass"]) == "funky bass"
     assert ls.find_name("Severance", ["alias"]) is None
+
+
+def test_set_from_window_titles_takes_live_main_windows_only():
+    assert ls.set_from_window_titles(["Inbox - Mail", "Severance - Ableton Live 12 Suite"]) == "Severance"
+    assert ls.set_from_window_titles(["Docs - Ableton Live 12 Suite - Google Chrome"]) is None
+    assert ls.set_from_window_titles(["Sands - v2 - Ableton Live 12 Suite"]) == "Sands - v2"
+    assert ls.set_from_window_titles([]) is None

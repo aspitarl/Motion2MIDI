@@ -75,10 +75,12 @@ class MainWindow(QtWidgets.QMainWindow):
         # (Elation Station preset rule, Music-notes docs/preset-following-spec.md).
         self.live_set = None
         self._followed = None
+        self._last_check = None      # (time, found name or '') of the last title read
         self.live_label = QtWidgets.QLabel('')
         self.statusBar().addPermanentWidget(self.live_label)
         self.set_watcher = SetWatcher(self)
         self.set_watcher.set_changed.connect(self.on_live_set)
+        self.set_watcher.checked.connect(self._on_checked)
         self.snapshot_combo.currentTextChanged.connect(lambda _t: self._update_live_label())
         self.set_watcher.start()
         self._update_live_label()
@@ -455,16 +457,29 @@ class MainWindow(QtWidgets.QMainWindow):
             self.statusBar().showMessage(msg, 4000)
 
     # ---------- following the Ableton set ----------
+    def _on_checked(self, name):
+        self._last_check = (time.strftime('%H:%M:%S'), name)
+        self._update_live_label()
+
     def _update_live_label(self):
         follow = 'on' if self.follow_action.isChecked() else 'OFF'
         snap = self.snapshot_combo.currentText() or '-'
-        self.live_label.setText(f"Live set: {self.live_set or '-'}   snapshot: {snap}   follow: {follow}")
+        if self._last_check is None:
+            seen = 'looking...'
+        elif self._last_check[1]:
+            seen = f"{self._last_check[1]} (checked {self._last_check[0]})"
+        else:
+            seen = f"no Live window found (checked {self._last_check[0]})"
+        if self._last_check is None and self.live_set:
+            seen = self.live_set
+        self.live_label.setText(f"Live set: {seen}   snapshot: {snap}   follow: {follow}")
 
     def set_follow_live(self, on):
         QtCore.QSettings('Motion2MIDI', 'Motion2MIDI').setValue('follow_live', bool(on))
         self.statusBar().showMessage('Follow Ableton set: ' + ('on' if on else 'off'), 4000)
         if on:
             self._followed = None   # switch to the set that is open now
+            self.set_watcher.check_now()
             self.follow_now()
         self._update_live_label()
 

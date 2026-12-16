@@ -194,6 +194,7 @@ def follow(window, tmp_path, monkeypatch):
     w.snapshot_combo.setCurrentText('')
     w.live_set = None
     w._followed = None
+    w._last_check = None
     yield w, tmp_path
     w.follow_action.setChecked(True)
 
@@ -236,3 +237,11 @@ def test_follow_off_ignores_set_changes_and_on_again_catches_up(follow):
     assert 'follow: OFF' in w.live_label.text()
     w.follow_action.setChecked(True)
     assert w.snapshot_combo.currentText() == 'funky bass'
+
+
+def test_label_says_when_no_live_window_is_found(follow):
+    w, _ = follow
+    w._on_checked('')
+    assert 'no Live window found (checked' in w.live_label.text()
+    w._on_checked('Alias')
+    assert 'Live set: Alias (checked' in w.live_label.text()
