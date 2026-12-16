@@ -20,6 +20,8 @@ from m2m.gui import context, paths
 from m2m.gui.controller_row import ControllerRow
 from m2m.gui.distance_panel import DistancePanel
 from m2m.gui.osc_handler import OSCPresetLayout
+from m2m.gui.set_follow import SetWatcher
+from m2m.core import live_set
 from m2m.gui.widgets.error_dialog import ErrorLogger
 from m2m.gui.widgets.midi_listener import MidiListenerWindow
 from m2m.utils.about import show_about_dialog
@@ -68,6 +70,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self._event_timer = QtCore.QTimer(self)
         self._event_timer.timeout.connect(self.pump_engine_events)
         self._event_timer.start(33)
+
+        # Follow the open Ableton set: load settings/snapshots/<set>.snapshot.json when it changes
+        # (Elation Station preset rule, Music-notes docs/preset-following-spec.md).
+        self.live_set = None
+        self._followed = None
+        self.live_label = QtWidgets.QLabel('')
+        self.statusBar().addPermanentWidget(self.live_label)
+        self.set_watcher = SetWatcher(self)
+        self.set_watcher.set_changed.connect(self.on_live_set)
+        self.snapshot_combo.currentTextChanged.connect(lambda _t: self._update_live_label())
+        self.set_watcher.start()
+        self._update_live_label()
 
     # ---------- building ----------
     def _build_docks(self):
@@ -137,6 +151,13 @@ class MainWindow(QtWidgets.QMainWindow):
         f = mb.addMenu('File')
         f.addAction('Load snapshot…', self.load_snapshot_dialog, 'Ctrl+Shift+O')
         f.addAction('Save snapshot…', self.save_snapshot_dialog, 'Ctrl+Shift+S')
+        f.addSeparator()
+        self.follow_action = f.addAction('Follow Ableton set')
+        self.follow_action.setCheckable(True)
+        self.follow_action.setShortcut('Ctrl+F')
+        follow = QtCore.QSettings('Motion2MIDI', 'Motion2MIDI').value('follow_live', True)
+        self.follow_action.setChecked(follow not in (False, 'false', '0', 0))
+        self.follow_action.toggled.connect(self.set_follow_live)
         f.addSeparator()
         f.addAction('Quit', self.close, 'Ctrl+Q')
 
@@ -433,6 +454,56 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self.statusBar().showMessage(msg, 4000)
 
+    # ---------- following the Ableton set ----------
+    def _update_live_label(self):
+        follow = 'on' if self.follow_action.isChecked() else 'OFF'
+        snap = self.snapshot_combo.currentText() or '-'
+        self.live_label.setText(f"Live set: {self.live_set or '-'}   snapshot: {snap}   follow: {follow}")
+
+    def set_follow_live(self, on):
+        QtCore.QSettings('Motion2MIDI', 'Motion2MIDI').setValue('follow_live', bool(on))
+        self.statusBar().showMessage('Follow Ableton set: ' + ('on' if on else 'off'), 4000)
+        if on:
+            self._followed = None   # switch to the set that is open now
+            self.follow_now()
+        self._update_live_label()
+
+    def on_live_set(self, name):
+        self.live_set = name
+        self.follow_now()
+        self._update_live_label()
+
+    def follow_now(self):
+        """Load the snapshot named after the open set: save the current snapshot first; a set with no
+        snapshot keeps the current one (same rules as harmkit and mididash)."""
+        name = self.live_set
+        if not self.follow_action.isChecked() or not name or live_set.is_untitled(name):
+            return
+        if name == self._followed:
+            return
+        self._followed = name
+        names = paths.snapshot_names()
+        match = live_set.find_name(name, names)
+        current = self.snapshot_combo.currentText()
+        if match is None:
+            self.statusBar().showMessage(
+                f"No snapshot for set '{name}' ({name}{paths.SNAPSHOT_SUFFIX}). Keeping '{current or '-'}'.", 10000)
+            return
+        if current.lower() == match.lower():
+            return
+        saved = ''
+        if current and live_set.find_name(current, names):
+            with open(paths.snapshot_path(current), 'w', encoding='utf-8') as fh:
+                json.dump(self.build_snapshot(), fh, indent=4)
+            saved = f" (saved '{current}')"
+        summary = self.load_snapshot_file(paths.snapshot_path(match))
+        problems = summary['missing_devices'] + summary['missing_midi_ports'] + summary['errors']
+        msg = f"Switched to '{match}' for set '{name}'{saved}"
+        if problems:
+            msg += '. Problems: ' + '; '.join(problems)
+        self.statusBar().showMessage(msg, 10000)
+        self._update_live_label()
+
     # ---------- window state ----------
     def restore_window_settings(self):
         s = QtCore.QSettings('Motion2MIDI', 'Motion2MIDI')
@@ -448,6 +519,7 @@ class MainWindow(QtWidgets.QMainWindow):
         s.setValue('geometry', self.saveGeometry())
         s.setValue('windowState', self.saveState())
         self._event_timer.stop()
+        self.set_watcher.stop()
         for r in self.rows:
             r.shutdown()
         self.osc_preset_layout.stop_osc_listener()

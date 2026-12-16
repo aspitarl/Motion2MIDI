@@ -171,3 +171,68 @@ def test_every_snapshot_loads(window, path):
         assert a['preset_name'] == b['preset_name']
         assert [r['dim'] for r in a['settings_data']['dataframe']] == \
                [r['dim'] for r in b['settings_data']['dataframe']]
+
+
+# ---------- following the Ableton set (Elation Station preset rule, 2026-12-15) ----------
+import shutil  # noqa: E402
+
+from m2m.gui import paths  # noqa: E402
+
+REAL_SNAPSHOTS = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'm2m', 'settings', 'snapshots')
+
+
+@pytest.fixture()
+def follow(window, tmp_path, monkeypatch):
+    """The shared window with two snapshot files copied to a temp folder (the real ones are never written)."""
+    _, w, _, _ = window
+    for name in ('alias', 'funky bass'):
+        shutil.copy(os.path.join(REAL_SNAPSHOTS, name + paths.SNAPSHOT_SUFFIX), tmp_path)
+    monkeypatch.setattr(paths, 'SNAPSHOTS_DIR', str(tmp_path))
+    w.set_watcher.stop()
+    w.follow_action.setChecked(True)
+    w.refresh_snapshot_list()
+    w.snapshot_combo.setCurrentText('')
+    w.live_set = None
+    w._followed = None
+    yield w, tmp_path
+    w.follow_action.setChecked(True)
+
+
+def test_set_change_loads_the_snapshot_named_after_it_ignoring_case(follow):
+    w, _ = follow
+    w.on_live_set('Alias')
+    assert w.snapshot_combo.currentText() == 'alias'
+    assert 'Live set: Alias' in w.live_label.text() and 'follow: on' in w.live_label.text()
+
+
+def test_switching_saves_the_current_snapshot_first(follow):
+    w, tmp = follow
+    w.on_live_set('Alias')
+    before = (tmp / 'alias.snapshot.json').read_text(encoding='utf-8')
+    w.compact = not w.compact                      # a change that build_snapshot records
+    w.on_live_set('Funky Bass')
+    assert w.snapshot_combo.currentText() == 'funky bass'
+    after = json.loads((tmp / 'alias.snapshot.json').read_text(encoding='utf-8'))
+    assert (tmp / 'alias.snapshot.json').read_text(encoding='utf-8') != before
+    assert 'controllers' in after
+
+
+def test_set_without_snapshot_keeps_the_current_one_and_untitled_is_ignored(follow):
+    w, _ = follow
+    w.on_live_set('Alias')
+    w.on_live_set('Severance')
+    assert w.snapshot_combo.currentText() == 'alias'
+    assert 'No snapshot' in w.statusBar().currentMessage()
+    w.on_live_set('Untitled')
+    assert w.snapshot_combo.currentText() == 'alias'
+
+
+def test_follow_off_ignores_set_changes_and_on_again_catches_up(follow):
+    w, _ = follow
+    w.on_live_set('Alias')
+    w.follow_action.setChecked(False)
+    w.on_live_set('Funky Bass')
+    assert w.snapshot_combo.currentText() == 'alias'
+    assert 'follow: OFF' in w.live_label.text()
+    w.follow_action.setChecked(True)
+    assert w.snapshot_combo.currentText() == 'funky bass'

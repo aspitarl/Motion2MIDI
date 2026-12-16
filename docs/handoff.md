@@ -17,3 +17,15 @@ Read this first, then `docs/rework-spec.md`.
 - Without VR: `python -m m2m.app --sim` (fake controllers that move by themselves; real MIDI ports). Add `--fake-midi` to send nothing.
 - Tests (no openvr needed): a venv with numpy, pandas, mido, python-rtmidi, PyQt5, python-osc and pytest, then
   `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`. On this PC the venv is `/tmp/m2m-venv` (may be gone after a reboot).
+
+## Following the Ableton set (2026-12-15, branch `set-follow`)
+- Motion2MIDI reads Live's window title every 2 seconds (Windows, on a worker thread, no console window)
+  and loads `m2m/settings/snapshots/<set>.snapshot.json` when the set changes. Names match ignoring case,
+  so `funky bass.snapshot.json` serves the set "Funky Bass".
+- Before switching it saves the current snapshot to its own file (only if that file exists).
+- A set with no snapshot keeps the current one; the status bar says so. Live's "Untitled" set is ignored.
+- File > Follow Ableton set (Ctrl+F) turns it on or off; remembered between runs. Turning it on again
+  switches to the set that is open now. The status bar shows `Live set / snapshot / follow`.
+- Same set-name rule and test cases as harmkit (`m2m/core/live_set.py`, `tests/test_live_set.py`). The
+  Elation Station convention: Music-notes `docs/preset-following-spec.md`.
+- The old OSC `/song` preset table still works alongside it.
