@@ -5,7 +5,14 @@ Remove-Item -Recurse .\dist -ErrorAction SilentlyContinue
 # Build Motion2MIDI Multi-Device (Superset of dependencies)
 # Entry point: m2m/app.py
 # Icon: m2m/gui/icon/icon_multi.png
-pyinstaller -y --noconsole --name="Motion2MIDI" --icon=m2m/gui/icon/icon_multi.png --paths=. m2m/app.py
+# Run PyInstaller through Python, not pyinstaller.exe: the .venv launchers keep the path the venv was
+# created at, and this repo has moved since (2026-12-15), so pyinstaller.exe failed without a message.
+$python = if (Test-Path .\.venv\Scripts\python.exe) { '.\.venv\Scripts\python.exe' } else { 'python' }
+& $python -m PyInstaller -y --noconsole --name="Motion2MIDI" --icon=m2m/gui/icon/icon_multi.png --paths=. m2m/app.py
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path .\dist\Motion2MIDI\Motion2MIDI.exe)) {
+    Write-Error "PyInstaller failed (exit $LASTEXITCODE); no dist\Motion2MIDI\Motion2MIDI.exe"
+    exit 1
+}
 
 Copy-Item .\README.md .\dist\Motion2MIDI
 Copy-Item .\LICENSE .\dist\Motion2MIDI
