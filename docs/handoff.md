@@ -29,5 +29,5 @@ Read this first, then `docs/rework-spec.md`.
   re-checks Live at once and switches to the set that is open now. The status bar shows the set found and
   when it last checked (or "no Live window found"), the snapshot, and follow on/off.
 - Same set-name rule and test cases as harmkit (`m2m/core/live_set.py`, `tests/test_live_set.py`). The
-  Elation Station convention: Music-notes `docs/preset-following-spec.md`.
+  Elation Station convention: elation-station `notes/docs/preset-following-spec.md`.
 - The old OSC `/song` preset table still works alongside it.
