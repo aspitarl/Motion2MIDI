@@ -67,11 +67,24 @@ def friendly_model(serial, model_number):
     return DEVICE_NAMES.get(serial, model_number)
 
 
+class TrackingError(Exception):
+    """SteamVR could not be used. The text is for the user."""
+
+
 class OpenVRSource(TrackingSource):
     def __init__(self):
         import openvr  # only needed with real hardware
         self._openvr = openvr
-        self.ovr = openvr.init(openvr.VRApplication_Other)
+        try:
+            self.ovr = openvr.init(openvr.VRApplication_Other)
+        except openvr.error_code.OpenVRError as e:
+            name = type(e).__name__
+            if 'HmdNotFound' in name:
+                raise TrackingError(
+                    'SteamVR found no headset. To use controllers and trackers without one, close SteamVR, run '
+                    '"steamvr-mode.bat no_hmd" in the Motion2MIDI repository, and start SteamVR again.'
+                    f'\n\n({name})') from e
+            raise TrackingError(f'Could not connect to SteamVR. Is it installed and running?\n\n({name}: {e})') from e
 
     def devices(self):
         ovr, openvr = self.ovr, self._openvr

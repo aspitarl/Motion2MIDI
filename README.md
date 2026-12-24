@@ -24,7 +24,15 @@ The software has been tested sending to a DAW through a virtual MIDI port such a
 
 ### Using the SteamVR Null Driver 
 
-It is possible to use the software with SteamVR running normally but I normally run it in 'No HMD' (head mounted display) mode. See [here](https://github.com/username223/SteamVRNoHeadset) for instructions to switch to no hmd mode. In this repository there are initial scripts to automate this process in `src/m2m/utils/steamvr_config`.
+It is possible to use the software with SteamVR running normally but I normally run it in 'No HMD' (head mounted display) mode. To switch, close SteamVR and run this in the repository (it needs the `.venv`):
+
+```
+steamvr-mode.bat no_hmd
+```
+
+`steamvr-mode.bat normal` switches back, and `steamvr-mode.bat status` shows the current mode. On Linux use `python -m m2m.utils.steamvr no_hmd`. It changes only the settings it needs in `steamvr.vrsettings` and keeps a backup beside it. The idea comes from [SteamVRNoHeadset](https://github.com/username223/SteamVRNoHeadset).
+
+Without a headset SteamVR may not be able to wake the base stations. If they are asleep, unplug them and plug them in again, or turn off base station power management in SteamVR while in normal mode.
 
 
 ## Usage
