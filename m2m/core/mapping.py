@@ -140,20 +140,17 @@ def scale_value(dim, pose, trigger, range_dict, invert=False, enable_half_y=Fals
     return scale_dim(pose[dim], r['min'], r['max'], half_mode, invert)
 
 
-def pose_changed(new, last, tolerance):
-    """True if x, y or z moved by more than the relative tolerance."""
-    if last is None:
+def moved(matrix, rest, min_distance, min_degrees):
+    """True if the device is further than min_distance (m) or min_degrees from the rest matrix.
+
+    Works on the raw 3x4 matrices, so it is the same everywhere in the room and in every direction.
+    (The old check divided by the position: it never saw motion at negative x/y/z, and ignored turning.)
+    """
+    if sum((matrix[r][3] - rest[r][3]) ** 2 for r in range(3)) > min_distance ** 2:
         return True
-    for k in POSITION_DIMS:
-        if k not in last:
-            return True
-        try:
-            if abs(new[k] - last[k]) / last[k] > tolerance:
-                return True
-        except Exception:
-            if new[k] != last[k]:
-                return True
-    return False
+    # trace(R1^T R2) = 1 + 2 cos(angle between them)
+    trace = sum(matrix[r][c] * rest[r][c] for r in range(3) for c in range(3))
+    return trace < 1 + 2 * math.cos(math.radians(min_degrees))
 
 
 def distance_cc(pose_a, pose_b, dist_range, invert):

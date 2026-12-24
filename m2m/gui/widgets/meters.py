@@ -7,9 +7,11 @@ STATE_COLOURS = {
     'idle': QtGui.QColor(46, 100, 50),
     'active': QtGui.QColor(76, 200, 80),
     'paused': QtGui.QColor(201, 162, 39),
+    'lost': QtGui.QColor(190, 70, 60),
     'range': QtGui.QColor(42, 130, 218),
 }
-STATE_TEXT = {None: 'off', 'idle': 'idle', 'active': 'active', 'paused': 'paused', 'range': 'range set'}
+STATE_TEXT = {None: 'off', 'idle': 'waiting', 'active': 'sending', 'paused': 'paused: not moving',
+              'lost': 'no tracking', 'range': 'range set'}
 
 
 class StateLight(QtWidgets.QWidget):

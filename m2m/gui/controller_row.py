@@ -15,6 +15,7 @@ from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtCore import Qt
 
 from m2m.core.config import ControllerSettings
+from m2m.core.engine import SAFETY_STOP_S
 from m2m.gui import context, paths
 from m2m.gui.mapping_model import MappingModel, make_table
 from m2m.gui.widgets.meters import MeterStrip, StateLight
@@ -149,6 +150,8 @@ class ControllerRow(QtWidgets.QFrame):
         pre.addStretch(1)
         v.addLayout(pre)
 
+        v.addLayout(self._build_send_line())
+
         self.model = MappingModel(self)
         self.model.edited.connect(self._on_edited)
         self.table = make_table(self.model)
@@ -187,6 +190,30 @@ class ControllerRow(QtWidgets.QFrame):
         v.addWidget(self.status_label)
         return body
 
+    def _build_send_line(self):
+        h = QtWidgets.QHBoxLayout()
+        self.send_combo = QtWidgets.QComboBox()
+        self.send_combo.addItems(['while touching thumbpad', 'unless touching thumbpad'])
+        self.send_combo.setToolTip('When this controller sends')
+        self.send_combo.currentIndexChanged.connect(self._send_rule_changed)
+        self.send_always = QtWidgets.QLabel('whenever it moves')
+        self.send_always.setToolTip('A tracker has no thumbpad, so it sends whenever it moves')
+        self.sp_timeout = QtWidgets.QSpinBox()
+        self.sp_timeout.setRange(0, 120)
+        self.sp_timeout.setSuffix(' s')
+        self.sp_timeout.setSpecialValueText('never')
+        self.sp_timeout.setToolTip('Pause when the device has not moved for this long. Any movement resumes.\n'
+                                   f'Even with "never", sending stops after {SAFETY_STOP_S // 60} minutes without '
+                                   'movement.')
+        self.sp_timeout.valueChanged.connect(self._on_edited)
+        for x in (QtWidgets.QLabel('Send'), self.send_combo, self.send_always,
+                  QtWidgets.QLabel('Pause when still for'), self.sp_timeout):
+            h.addWidget(x)
+        h.addStretch(1)
+        # What the file had, so that switching to 'never' and back, or only loading and saving, keeps it.
+        self._pause_s, self._tolerance = 10, 0.02
+        return h
+
     def _build_advanced(self):
         w = QtWidgets.QWidget()
         g = QtWidgets.QGridLayout(w)
@@ -196,22 +223,13 @@ class ControllerRow(QtWidgets.QFrame):
         self.cb_roll_x = QtWidgets.QCheckBox('Roll X flip')
         self.cb_roll_y = QtWidgets.QCheckBox('Roll Y flip')
         self.cb_haptic = QtWidgets.QCheckBox('Haptic')
-        self.cb_invert_toggle = QtWidgets.QCheckBox('Invert toggle')
         for i, cb in enumerate((self.cb_half_y, self.cb_mobile, self.cb_roll_x,
-                                self.cb_roll_y, self.cb_haptic, self.cb_invert_toggle)):
+                                self.cb_roll_y, self.cb_haptic)):
             g.addWidget(cb, i // 3, i % 3)
             cb.toggled.connect(self._on_edited)
         self.sp_interval = QtWidgets.QSpinBox()
         self.sp_interval.setRange(1, 1000)
         self.sp_interval.setSuffix(' ms')
-        self.sp_tolerance = QtWidgets.QDoubleSpinBox()
-        self.sp_tolerance.setRange(0, 0.10)
-        self.sp_tolerance.setSingleStep(0.01)
-        self.sp_tolerance.setDecimals(2)
-        self.sp_tolerance.setToolTip('Relative x/y/z change that counts as motion. 0 = never pause')
-        self.sp_timeout = QtWidgets.QSpinBox()
-        self.sp_timeout.setRange(1, 120)
-        self.sp_timeout.setSuffix(' s')
         self.sp_resend = QtWidgets.QSpinBox()
         self.sp_resend.setRange(0, 5000)
         self.sp_resend.setSuffix(' ms')
@@ -219,13 +237,10 @@ class ControllerRow(QtWidgets.QFrame):
         self.sp_resend.setToolTip('Resend unchanged CC values this often (off = only on change)')
         form = QtWidgets.QFormLayout()
         form.addRow('Send interval', self.sp_interval)
-        form.addRow('Pause tolerance', self.sp_tolerance)
-        form.addRow('Pause after', self.sp_timeout)
         form.addRow('Resend', self.sp_resend)
         g.addLayout(form, 2, 0, 1, 3)
-        for sp in (self.sp_interval, self.sp_tolerance, self.sp_timeout, self.sp_resend):
+        for sp in (self.sp_interval, self.sp_resend):
             sp.valueChanged.connect(self._on_edited)
-        self.sp_tolerance.valueChanged.connect(lambda v: self.sp_timeout.setEnabled(v > 0))
         return w
 
     # ---------- expand / collapse ----------
@@ -290,6 +305,9 @@ class ControllerRow(QtWidgets.QFrame):
 
     def _update_summary(self, *_):
         d = self._connected_device or self.selected_device()
+        touchpad = d is None or d.has_touchpad
+        self.send_combo.setVisible(touchpad)
+        self.send_always.setVisible(not touchpad)
         dev = d.model if d else 'no device'
         port = self.port_combo.currentText() or 'no port'
         self.slot_label.setText(f"<b>{self.slot_number()}</b>")
@@ -361,8 +379,26 @@ class ControllerRow(QtWidgets.QFrame):
     def _set_state(self, state):
         self._state = state
         self.light.set_state(state)
-        self.state_label.setText({None: 'off', 'range': 'range set'}.get(state, state))
+        d = self._connected_device
+        if d is not None and not d.has_touchpad:
+            idle = 'waiting'
+        elif self.invert_toggle():
+            idle = 'off while thumbpad touched'
+        else:
+            idle = 'waiting for thumbpad'
+        self.state_label.setText({None: 'off', 'idle': idle, 'active': 'sending', 'paused': 'paused: not moving',
+                                  'lost': 'no tracking', 'range': 'range set'}.get(state, state))
         self.meters.set_dimmed(state != 'active')
+
+    def invert_toggle(self):
+        return self.send_combo.currentIndex() == 1
+
+    def set_invert_toggle(self, on):
+        self.send_combo.setCurrentIndex(1 if on else 0)
+
+    def _send_rule_changed(self, *_):
+        self._set_state(self._state)
+        self._on_edited()
 
     # ---------- settings ----------
     def settings(self):
@@ -376,11 +412,12 @@ class ControllerRow(QtWidgets.QFrame):
             'roll_x_factor': self.cb_roll_x.isChecked(),
             'roll_y_factor': self.cb_roll_y.isChecked(),
             'haptic': self.cb_haptic.isChecked(),
-            'invert_toggle': self.cb_invert_toggle.isChecked(),
+            'invert_toggle': self.invert_toggle(),
             'mobile_box_mode': self.cb_mobile.isChecked(),
             'message_sleep_time': self.sp_interval.value(),
-            'timeout_tolerance': round(self.sp_tolerance.value(), 2),
-            'timeout_time': self.sp_timeout.value(),
+            # Tolerance 0 means never pause; its size no longer matters (see engine.MOTION_M).
+            'timeout_tolerance': self._tolerance if self.sp_timeout.value() else 0.0,
+            'timeout_time': self.sp_timeout.value() or self._pause_s,
             **({'resend_ms': self.sp_resend.value()} if self.sp_resend.value() else {}),
         }
 
@@ -393,11 +430,12 @@ class ControllerRow(QtWidgets.QFrame):
             self.cb_roll_x.setChecked(s.roll_x_flip)
             self.cb_roll_y.setChecked(s.roll_y_flip)
             self.cb_haptic.setChecked(s.haptic)
-            self.cb_invert_toggle.setChecked(s.invert_toggle)
+            self.set_invert_toggle(s.invert_toggle)
             self.cb_mobile.setChecked(s.mobile_box_mode)
             self.sp_interval.setValue(int(s.send_interval_ms))
-            self.sp_tolerance.setValue(float(s.timeout_tolerance))
-            self.sp_timeout.setValue(int(s.timeout_s))
+            self._tolerance = round(float(s.timeout_tolerance), 2) or 0.02
+            self._pause_s = int(s.timeout_s) or 10
+            self.sp_timeout.setValue(self._pause_s if s.timeout_tolerance and s.timeout_s else 0)
             self.sp_resend.setValue(int(s.resend_ms or 0))
         finally:
             self._loading = False

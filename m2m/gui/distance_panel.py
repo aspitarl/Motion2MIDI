@@ -37,7 +37,7 @@ class DistancePanel(QtWidgets.QWidget):
         self.delay.setSuffix(' ms')
         self.invert = QtWidgets.QCheckBox('Invert')
         self.invert.setChecked(True)
-        self.switch_toggles = QtWidgets.QCheckBox('Invert toggles of all controllers')
+        self.switch_toggles = QtWidgets.QCheckBox('All controllers send unless touching thumbpad')
         self.start = QtWidgets.QPushButton('Start')
         self.start.setCheckable(True)
         self.readout = QtWidgets.QLabel('distance –')
@@ -145,7 +145,7 @@ class DistancePanel(QtWidgets.QWidget):
 
     def _switch_toggles(self, on):
         for r in self.rows_fn():
-            r.cb_invert_toggle.setChecked(on)
+            r.set_invert_toggle(on)
 
     def handle_engine_event(self, ev):
         if ev.kind == 'distance':

@@ -11,6 +11,7 @@ pytest.importorskip('PyQt5')
 from PyQt5 import QtWidgets  # noqa: E402
 
 from m2m.core.sim import SimSource  # noqa: E402
+from m2m.core.tracking import DeviceInfo  # noqa: E402
 from m2m.gui import context  # noqa: E402
 
 SNAPSHOTS = sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(__file__)),
@@ -26,8 +27,9 @@ def window():
     src = SimSource(script=False)
     ctx = context.init(fake_midi=True, source=src)
     from m2m.gui.main_window import MainWindow
+    from m2m.gui.osc_handler import OSCPresetLayout
+    OSCPresetLayout.start_osc_listener = lambda self: None     # no UDP port in tests: the real app may hold it
     w = MainWindow()
-    w.osc_preset_layout.stop_osc_listener()        # no UDP port in tests
     w.add_controller()
     w.add_controller()
     w.show()
@@ -62,7 +64,7 @@ def test_connect_send_and_live_state(window):
         d.set_pose(0.0, 1.3, 0.1)
     spin(app, 0.4)
     r = w.rows[0]
-    assert r.is_connected() and r.light.state == 'active' and r.state_label.text() == 'active'
+    assert r.is_connected() and r.light.state == 'active' and r.state_label.text() == 'sending'
     assert ctx.engine.ports._ports[r.port_combo.currentText()].sent
     assert r.meters.values                      # header meters got values
     assert 'Controller 1: Active mode enabled' in w.log_view.toPlainText()
@@ -76,6 +78,32 @@ def test_settings_edit_reaches_engine(window):
     r.model.setData(r.model.index(0, 1), 99)          # CC of first row
     assert 99 in ctx.engine.controllers[r.engine_id].settings.cc_map().values()
     assert not r.dirty_label.isHidden()      # body is collapsed, so check the flag itself
+
+
+def test_send_line_keeps_the_file_values(window):
+    app, w, ctx, src = window
+    r = w.rows[0]
+    before = r.settings_dict()
+    for tolerance, seconds, shown in ((0.05, 30, 30), (0.0, 10, 0)):
+        r.apply_settings_dict({**before, 'invert_toggle': True, 'timeout_tolerance': tolerance,
+                               'timeout_time': seconds})
+        assert r.sp_timeout.value() == shown and r.send_combo.currentIndex() == 1
+        d = r.settings_dict()
+        assert (d['invert_toggle'], d['timeout_tolerance'], d['timeout_time']) == (True, tolerance, seconds)
+    r.apply_settings_dict(before)
+    assert r.settings_dict() == before
+
+
+def test_tracker_shows_no_thumbpad_choice(window):
+    app, w, ctx, src = window
+    r = w.rows[0]
+    assert not r.send_combo.isHidden() and r.send_always.isHidden()
+    device = r._connected_device
+    r._connected_device = DeviceInfo(9, 'T', 'Left Vive', has_touchpad=False)
+    r._update_summary()
+    assert r.send_combo.isHidden() and not r.send_always.isHidden()
+    r._connected_device = device
+    r._update_summary()
 
 
 def test_calibrate_button_updates_table(window):

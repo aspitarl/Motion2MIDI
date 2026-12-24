@@ -8,6 +8,9 @@ Per controller, the states are the same as the old DataThread:
   idle -> range (B held, or the Range Set menu toggle) -> idle
   idle -> active (trackpad touched, or not touched with invert toggle) -> idle
   active: sending, or paused after no motion for the timeout.
+A device without a touchpad (a Vive tracker) is always active, so only the pause stops it.
+Whatever the settings, nothing is sent after SAFETY_STOP_S without motion: a controller forgotten
+overnight goes quiet. Motion starts it again. The distance output pauses when both its devices are still.
 New: a CC is only sent when its value changes (all CCs once on activation).
 """
 import copy
@@ -20,14 +23,21 @@ from m2m.core.config import DistanceConfig
 from m2m.core.midi_out import ChangeFilter, PortPool
 
 Event = namedtuple('Event', 'kind name data')
-# kinds: status (text), state ('idle'|'range'|'active'|'paused'), values ({dim: cc value}), calibration ({'range_dict','angle_offsets'}),
+# kinds: status (text), state ('idle'|'range'|'active'|'paused'|'lost'), values ({dim: cc value}), calibration ({'range_dict','angle_offsets'}),
 #        distance ({'distance','cc'}), error (text), connected (bool)
 
 IDLE, RANGE, ACTIVE = 'idle', 'range', 'active'
 
+# What counts as motion, measured from where the device came to rest.
+MOTION_M = 0.01
+MOTION_DEG = 3.0
+MOTION_TRIGGER = 0.05
+SAFETY_STOP_S = 300
+LOST_S = 1.0            # no valid pose for this long: report 'lost'
+
 
 class _Controller:
-    def __init__(self, name, device_index, port, sink, channel, settings):
+    def __init__(self, name, device_index, port, sink, channel, settings, has_touchpad=True, now=0.0):
         self.name = name
         self.device_index = device_index
         self.port = port
@@ -46,11 +56,14 @@ class _Controller:
         self.manual_range = False      # Range Set Mode menu toggle
         self.last_values_emit = 0.0
         self.values = {}
+        self.has_touchpad = has_touchpad
+        self.rest = None               # (matrix, trigger) motion is measured from
+        self.last_motion = now
+        self.last_seen = now
+        self.lost = False
         self._reset_active()
 
     def _reset_active(self):
-        self.last_sent_pose = None
-        self.last_change = 0.0
         self.sending = True
         self.force_next = True
 
@@ -60,8 +73,20 @@ class _Controller:
 
     @property
     def timeout(self):
+        """Seconds without motion before sending pauses. 'Never' still has the safety stop."""
         s = self.settings
-        return None if s.timeout_tolerance == 0 else s.timeout_s
+        if s.timeout_tolerance == 0 or not s.timeout_s:
+            return SAFETY_STOP_S
+        return min(s.timeout_s, SAFETY_STOP_S)
+
+    def note_motion(self, matrix, trigger, now):
+        if (self.rest is None or abs(trigger - self.rest[1]) > MOTION_TRIGGER
+                or mapping.moved(matrix, self.rest[0], MOTION_M, MOTION_DEG)):
+            self.rest = (matrix, trigger)
+            self.last_motion = now
+
+    def is_still(self, now):
+        return now - self.last_motion > self.timeout
 
 
 class Engine:
@@ -95,7 +120,9 @@ class Engine:
             if name in self.controllers:
                 self._disconnect(name)
             sink = self.ports.acquire(port)
-            c = _Controller(name, device_index, port, sink, channel, settings)
+            info = next((d for d in self.source.devices() if d.index == device_index), None)
+            c = _Controller(name, device_index, port, sink, channel, settings,
+                            has_touchpad=info is None or info.has_touchpad, now=self.clock())
             if calibration:
                 self._apply_calibration(c, calibration)
             c.next_due = self.clock()
@@ -247,7 +274,7 @@ class Engine:
                     c.next_due = now + c.interval
             if dist_due:
                 try:
-                    self._distance_step()
+                    self._distance_step(now)
                 except Exception as exc:
                     self._emit('error', 'distance', f"Distance: {exc}")
                 self._dist_next = now + max(1, self.distance.interval_ms) / 1000.0
@@ -267,7 +294,11 @@ class Engine:
         pose = self._pose(c, raw) if raw is not None else None
         if pose is not None:
             c.pose = pose
+            c.note_motion(raw.matrix, r.trigger, now)
+        if not c.has_touchpad:
+            inp['enable_send'] = True
         c.enable_send = inp['enable_send']
+        self._track_lost(c, pose is not None, now)
         want_range = inp['button'] == mapping.RANGE_SET_BUTTON or c.manual_range
 
         if c.mode == IDLE:
@@ -284,7 +315,7 @@ class Engine:
                 if s.mobile_box_mode and c.last_pose is not None:
                     mapping.recentre_box(c.range_dict, pose, c.last_pose)
                 c._reset_active()
-                c.last_change = now
+                c.last_motion = now
                 self._active_step(c, pose, inp, now)
 
         elif c.mode == RANGE:
@@ -310,15 +341,12 @@ class Engine:
 
     def _active_step(self, c, pose, inp, now):
         s = c.settings
-        if mapping.pose_changed(pose, c.last_sent_pose, s.timeout_tolerance):
-            c.last_sent_pose = dict(pose)
-            c.last_change = now
-            if not c.sending:
-                self._emit('status', c.name, "Data changed, resuming MIDI sending")
-            if not c.sending:
-                self._emit('state', c.name, ACTIVE)
+        still = c.is_still(now)
+        if not still and not c.sending:
             c.sending = True
-        if c.sending and c.timeout is not None and now - c.last_change > c.timeout:
+            self._emit('status', c.name, "Data changed, resuming MIDI sending")
+            self._emit('state', c.name, ACTIVE)
+        elif still and c.sending:
             c.sending = False
             self._emit('status', c.name, "No data change for timeout period, pausing MIDI sending")
             self._emit('state', c.name, 'paused')
@@ -345,12 +373,23 @@ class Engine:
             c.last_values_emit = now
             self._emit('values', c.name, dict(c.values))
 
+    def _track_lost(self, c, seen, now):
+        """Report a device that is off or out of sight, so 'sending' is not shown while nothing is sent."""
+        if seen:
+            c.last_seen = now
+            if c.lost:
+                c.lost = False
+                self._emit('state', c.name, 'paused' if c.mode == ACTIVE and not c.sending else c.mode)
+        elif not c.lost and now - c.last_seen > LOST_S:
+            c.lost = True
+            self._emit('state', c.name, 'lost')
+
     # ---------- distance ----------
 
-    def _distance_step(self):
+    def _distance_step(self, now):
         d = self.distance
         a, b = self.controllers.get(d.controller_a), self.controllers.get(d.controller_b)
-        if a is None or b is None:
+        if a is None or b is None or (a.is_still(now) and b.is_still(now)):
             return
         if a.enable_send or b.enable_send or not (d.require_a and d.require_b):
             if a.enable_send or not d.require_a:

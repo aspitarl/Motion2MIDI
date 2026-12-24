@@ -1,9 +1,10 @@
 import pytest
 
 from m2m.core.config import ControllerSettings, DistanceConfig, MappingRow
-from m2m.core.engine import ACTIVE, IDLE, RANGE, Engine
+from m2m.core.engine import ACTIVE, IDLE, RANGE, SAFETY_STOP_S, Engine
 from m2m.core.midi_out import ListSink, PortPool
-from m2m.core.sim import SimSource
+from m2m.core.sim import DEFAULT_DEVICES, SimSource
+from m2m.core.tracking import DeviceInfo
 
 
 class Clock:
@@ -179,3 +180,117 @@ def test_thread_start_stop(rig):
     time.sleep(0.3)
     eng.stop()
     assert not eng.is_connected('Controller 1')
+
+
+def states(eng, name='Controller 1'):
+    return [e.data for e in eng.drain_events() if e.kind == 'state' and e.name == name]
+
+
+@pytest.fixture
+def tracker_rig():
+    clock = Clock()
+    src = SimSource(devices=DEFAULT_DEVICES + (DeviceInfo(3, 'T', 'Left Vive', has_touchpad=False),),
+                    script=False, clock=clock)
+    pool = PortPool(opener=ListSink)
+    return clock, src, pool, Engine(src, port_pool=pool, clock=clock)
+
+
+@pytest.mark.parametrize('invert', [False, True])
+def test_tracker_sends_without_a_touchpad(tracker_rig, invert):
+    clock, src, pool, eng = tracker_rig
+    eng.connect('Controller 1', 3, 'P', 0, settings(timeout_s=1, invert_toggle=invert))
+    run(eng, clock, 0.1)
+    assert eng.mode('Controller 1') == ACTIVE and len(sent(pool, 'P')) == 3
+    run(eng, clock, 1.5)
+    assert states(eng)[-1] == 'paused'
+
+
+def test_motion_at_negative_positions_keeps_sending(rig):
+    clock, src, pool, eng = rig
+    eng.connect('Controller 1', 1, 'P', 0, settings(timeout_s=1))
+    d = src.device(1)
+    d.touched = True
+    for i in range(20):                         # 4 s of slow movement, all below zero
+        d.set_pose(-0.5 - 0.02 * i, -0.6, -1.0)
+        run(eng, clock, 0.2)
+    assert 'paused' not in states(eng)
+
+
+def test_turning_and_trigger_count_as_motion(rig):
+    clock, src, pool, eng = rig
+    eng.connect('Controller 1', 1, 'P', 0, settings(timeout_s=1))
+    d = src.device(1)
+    d.touched = True
+    for i in range(10):
+        d.set_pose(0.5, 1.0, 0.5, roll=5 * i)
+        run(eng, clock, 0.4)
+    for i in range(10):
+        d.trigger = 0.1 * i
+        run(eng, clock, 0.4)
+    assert 'paused' not in states(eng)
+
+
+def test_jitter_does_not_count_as_motion(rig):
+    clock, src, pool, eng = rig
+    eng.connect('Controller 1', 1, 'P', 0, settings(timeout_s=1))
+    d = src.device(1)
+    d.touched = True
+    for i in range(20):
+        d.set_pose(0.5 + 0.002 * (i % 2), 1.0, 0.5, roll=0.5 * (i % 2))
+        run(eng, clock, 0.1)
+    assert states(eng)[-1] == 'paused'
+
+
+@pytest.mark.parametrize('never', [dict(timeout_tolerance=0.0), dict(timeout_s=0)])
+def test_never_pause_still_has_the_safety_stop(rig, never):
+    clock, src, pool, eng = rig
+    eng.connect('Controller 1', 1, 'P', 0, settings(**{**never, 'resend_ms': 100}))
+    d = src.device(1)
+    d.set_pose(0.5, 1.0, 0.5)
+    d.touched = True
+    run(eng, clock, SAFETY_STOP_S - 5, dt=0.1)
+    assert 'paused' not in states(eng)
+    run(eng, clock, 10, dt=0.1)
+    assert states(eng)[-1] == 'paused'
+    n = len(sent(pool, 'P'))
+    run(eng, clock, 10, dt=0.1)
+    assert len(sent(pool, 'P')) == n
+    d.set_pose(0.6, 1.0, 0.5)
+    run(eng, clock, 0.2)
+    assert states(eng)[-1] == ACTIVE and len(sent(pool, 'P')) > n
+
+
+def test_distance_pauses_only_when_both_are_still(rig):
+    clock, src, pool, eng = rig
+    for i, port in ((1, 'L'), (2, 'R')):
+        eng.connect(f'Controller {i}', i, port, 0, settings(timeout_s=1))
+        src.device(i).touched = True
+    src.device(1).set_pose(0.0, 1.0, 0.0)
+    src.device(2).set_pose(0.75, 1.0, 0.0)
+    eng.set_distance(DistanceConfig('Controller 1', 'Controller 2', port='Dist', enabled=True))
+
+    def distance_events():
+        return [e for e in eng.drain_events() if e.kind == 'distance']
+    run(eng, clock, 0.5)
+    assert distance_events()
+    run(eng, clock, 1.0)
+    eng.drain_events()
+    run(eng, clock, 0.5)
+    assert distance_events() == []
+    src.device(2).set_pose(0.9, 1.0, 0.0)
+    run(eng, clock, 0.1)
+    assert distance_events()
+
+
+def test_device_that_disappears_is_reported(rig):
+    clock, src, pool, eng = rig
+    eng.connect('Controller 1', 1, 'P', 0, settings())
+    d = src.device(1)
+    d.touched = True
+    run(eng, clock, 0.1)
+    d.valid = False
+    run(eng, clock, 1.5)
+    assert states(eng)[-1] == 'lost'
+    d.valid = True
+    run(eng, clock, 0.1)
+    assert states(eng)[-1] == ACTIVE

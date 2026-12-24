@@ -20,6 +20,7 @@ class DeviceInfo:
     index: int
     serial: str
     model: str          # friendly name if known, else the model number
+    has_touchpad: bool = True   # False for trackers: they send whenever they move
 
     @property
     def label(self):
@@ -96,7 +97,8 @@ class OpenVRSource(TrackingSource):
             if poses[i].bDeviceIsConnected and ovr.getTrackedDeviceClass(i) in keep:
                 serial = str(ovr.getStringTrackedDeviceProperty(i, openvr.Prop_SerialNumber_String))
                 model = str(ovr.getStringTrackedDeviceProperty(i, openvr.Prop_ModelNumber_String))
-                found.append(DeviceInfo(i, serial, friendly_model(serial, model)))
+                found.append(DeviceInfo(i, serial, friendly_model(serial, model),
+                                        ovr.getTrackedDeviceClass(i) == openvr.TrackedDeviceClass_Controller))
         return found
 
     def poll(self):

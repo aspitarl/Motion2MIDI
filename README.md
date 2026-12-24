@@ -41,7 +41,8 @@ Without a headset SteamVR may not be able to wake the base stations. If they are
 
 1. Start SteamVR and connect controllers/trackers.
 2. Press 'Refresh OpenVR Objects/MIDI Ports' and select the OpenVR object and MIDI port you want to connect and press Connect. 
-3. By default MIDI will not be sent until 'toggled'. This is the trackpad on the valve index. Alternatively, the 'invert toggle' checkbox can be checked. If all goes right, the status message should indicate that 'active mode' has been entered and the MIDI should be sending
+3. A controller sends while you touch its thumbpad (the trackpad on the Valve Index), or, if you choose so under 'Send', unless you touch it. A Vive tracker has no thumbpad and sends whenever it moves. The row says 'sending', or why it is not: 'waiting for thumbpad', 'paused: not moving' or 'no tracking'.
+    * 'Pause when still for' stops sending when the device lies still; moving, turning or pulling the trigger resumes. Even when set to 'never', sending stops after 5 minutes without movement, so a forgotten controller goes quiet.
     * open the Utility -> Midi Listener to debug. 
 4. To change the 'box' that defines the min and max positions corresponding to 0-127 for the CC value, enter range set mode. Press 'b' on the index controller, or Utility->Range Set Mode. 
 

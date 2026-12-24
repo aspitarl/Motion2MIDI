@@ -31,3 +31,10 @@ Read this first, then `docs/rework-spec.md`.
 - Same set-name rule and test cases as harmkit (`m2m/core/live_set.py`, `tests/test_live_set.py`). The
   Elation Station convention: elation-station `notes/docs/preset-following-spec.md`.
 - The old OSC `/song` preset table still works alongside it.
+
+## When a device sends (2026-12-23)
+- Trackers (`DeviceInfo.has_touchpad` False) are always active. Controllers follow the Send choice, stored as `invert_toggle`.
+- Motion is distance or turning from where the device came to rest, or a trigger change (`mapping.moved`, constants at the
+  top of `engine.py`). The old check divided by the position, so it never saw motion at negative x, y or z.
+- "Never" is still stored as `timeout_tolerance` 0; any other tolerance value is kept in the file but no longer used.
+- `SAFETY_STOP_S` always applies. The distance output pauses when both its devices are still.

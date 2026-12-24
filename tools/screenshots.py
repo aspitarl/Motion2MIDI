@@ -10,7 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt5 import QtWidgets  # noqa: E402
 
-from m2m.core.sim import SimSource  # noqa: E402
+from m2m.core.sim import DEFAULT_DEVICES, SimSource  # noqa: E402
+from m2m.core.tracking import DeviceInfo  # noqa: E402
 from m2m.gui import context  # noqa: E402
 from m2m.gui.theme import apply_dark_theme  # noqa: E402
 
@@ -26,12 +27,14 @@ def main(out):
     os.makedirs(out, exist_ok=True)
     app = QtWidgets.QApplication(sys.argv)
     apply_dark_theme(app)
-    src = SimSource(script=True)
+    src = SimSource(devices=(DEFAULT_DEVICES[0], DeviceInfo(2, 'LHR-1AB39A86', 'Left Vive', has_touchpad=False)),
+                    script=True)
     context.init(fake_midi=True, source=src)
     from m2m.gui.main_window import MainWindow
+    from m2m.gui.osc_handler import OSCPresetLayout
+    OSCPresetLayout.start_osc_listener = lambda self: None     # the real app may hold the UDP port
     w = MainWindow()
     sys.excepthook = sys.__excepthook__     # print errors instead of opening the error dialog
-    w.osc_preset_layout.stop_osc_listener()
     for _ in range(2):
         w.add_controller()
     w.show()

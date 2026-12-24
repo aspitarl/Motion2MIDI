@@ -133,9 +133,15 @@ def test_input_state():
     assert not mapping.input_state(0, True, 0, invert_toggle=True)['enable_send']
 
 
-def test_pose_changed():
-    a = {'x': 1.0, 'y': 1.0, 'z': 1.0}
-    assert mapping.pose_changed(a, None, 0.02)
-    assert not mapping.pose_changed({'x': 1.01, 'y': 1.0, 'z': 1.0}, a, 0.02)
-    assert mapping.pose_changed({'x': 1.05, 'y': 1.0, 'z': 1.0}, a, 0.02)
-    assert mapping.pose_changed({'x': 0.1, 'y': 0.0, 'z': 0.0}, {'x': 0.1, 'y': 0.0, 'z': 1.0}, 0.02)
+@pytest.mark.parametrize('at', [(1.5, 1.2, 0.8), (-1.5, -0.6, -1.0), (0.0, 0.0, 0.0)])
+def test_moved_is_the_same_everywhere(at):
+    rest = pose_matrix(*at, yaw_deg=170, roll_deg=-80)
+    assert not mapping.moved(rest, rest, 0.01, 3)
+    for axis in range(3):
+        for step, expect in ((0.005, False), (-0.005, False), (0.02, True), (-0.02, True)):
+            p = list(at)
+            p[axis] += step
+            assert mapping.moved(pose_matrix(*p, yaw_deg=170, roll_deg=-80), rest, 0.01, 3) is expect
+    assert not mapping.moved(pose_matrix(*at, yaw_deg=170, roll_deg=-79), rest, 0.01, 3)
+    assert mapping.moved(pose_matrix(*at, yaw_deg=170, roll_deg=-75), rest, 0.01, 3)
+    assert mapping.moved(pose_matrix(*at, yaw_deg=-175, roll_deg=-80), rest, 0.01, 3)
