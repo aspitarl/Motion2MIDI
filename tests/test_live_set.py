@@ -25,3 +25,9 @@ def test_set_from_window_titles_takes_live_main_windows_only():
     assert ls.set_from_window_titles(["Docs - Ableton Live 12 Suite - Google Chrome"]) is None
     assert ls.set_from_window_titles(["Sands - v2 - Ableton Live 12 Suite"]) == "Sands - v2"
     assert ls.set_from_window_titles([]) is None
+
+
+def test_find_name_ignores_case_in_either_direction():
+    names = ["Alias", "Mixed CASE Set"]
+    assert ls.find_name("mixed case set", names) == "Mixed CASE Set"
+    assert ls.find_name("ALIAS", names) == "Alias"

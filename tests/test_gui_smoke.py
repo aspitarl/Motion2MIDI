@@ -281,3 +281,94 @@ def test_label_says_when_no_live_window_is_found(follow):
     assert 'no Live window found (checked' in w.live_label.text()
     w._on_checked('Alias')
     assert 'Live set: Alias (checked' in w.live_label.text()
+
+
+def test_set_name_matches_a_mixed_case_file_name(follow):
+    w, tmp = follow
+    shutil.copy(tmp / ('alias' + paths.SNAPSHOT_SUFFIX), tmp / ('Mixed CASE Set' + paths.SNAPSHOT_SUFFIX))
+    w.refresh_snapshot_list()
+    w.on_live_set('mixed case SET')                 # Live's title and the file name differ in case
+    assert w.snapshot_combo.currentText() == 'Mixed CASE Set'
+    assert "Switched to 'Mixed CASE Set'" in w.statusBar().currentMessage()
+
+
+# ---------- what the user sees when loading snapshots, calibrating and switching presets by OSC ----------
+import csv  # noqa: E402
+
+
+def two_disconnected_rows(w):
+    """Earlier tests load snapshots with one controller; these tests want two, both disconnected."""
+    while len(w.rows) < 2:
+        w.add_controller()
+    for r in w.rows:
+        if r.is_connected():
+            r.connect_button.click()
+    return w.rows[:2]
+
+
+def test_a_snapshot_asking_for_a_missing_midi_port_is_reported_and_not_connected(window, tmp_path, monkeypatch):
+    app, w, ctx, src = window
+    two_disconnected_rows(w)
+    snap = json.loads(json.dumps(w.build_snapshot()))
+    for c in snap['controllers']:
+        c['connected'] = c['connection']['connected'] = True
+    snap['controllers'][0]['connection']['midi_port'] = 'Invented Port 99'
+    path = tmp_path / 'missing-port.snapshot.json'
+    path.write_text(json.dumps(snap), encoding='utf-8')
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QFileDialog, 'getOpenFileName', lambda *a, **k: (str(path), ''))
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'warning', lambda *a, **k: warnings.append(a[2]))
+    w.load_snapshot_dialog()
+    spin(app, 0.05)
+    assert len(warnings) == 1 and 'Missing MIDI ports: Invented Port 99' in warnings[0]
+    assert not w.rows[0].is_connected()             # it could not connect there
+    assert w.rows[1].is_connected()                 # the other row's port exists, so it did
+    for r in w.rows:
+        if r.is_connected():
+            r.connect_button.click()
+
+
+def test_calibrate_on_one_row_leaves_the_other_row_alone(window):
+    app, w, ctx, src = window
+    first, second = two_disconnected_rows(w)
+    for r in (first, second):
+        r.connect_button.click()
+    for d in src.sim.values():
+        d.touched = False
+        d.set_pose(0.1, 1.0, 0.1)
+    first.calibrate_button.setChecked(True)
+    spin(app, 0.3)
+    assert first.light.state == 'range'
+    assert second.light.state != 'range' and not second.calibrate_button.isChecked()
+    first.calibrate_button.setChecked(False)
+    spin(app, 0.3)
+    assert first.light.state != 'range'
+    for r in w.rows:
+        r.connect_button.click()
+
+
+def test_an_osc_message_switches_the_preset_of_each_row(window, tmp_path):
+    app, w, ctx, src = window
+    two_disconnected_rows(w)
+    names = paths.preset_names()
+    assert len(names) >= 2
+    first, second = names[0], names[1]
+    table = tmp_path / 'songs.csv'
+    with open(table, 'w', newline='') as fh:
+        csv.writer(fh).writerows([['song1', first, second], ['song2', second, first]])
+    osc = w.osc_preset_layout
+    osc.load_csv(str(table))
+    try:
+        osc.osc_message_handler('/song', 'song2')       # what the OSC server calls for "/song song2"
+        spin(app, 0.1)
+        assert [r.preset_name() for r in w.rows[:2]] == [second, first]
+        osc.osc_message_handler('/song', 'song1')
+        spin(app, 0.1)
+        assert [r.preset_name() for r in w.rows[:2]] == [first, second]
+        osc.osc_message_handler('/song', 'no such song')
+        spin(app, 0.1)
+        assert [r.preset_name() for r in w.rows[:2]] == [first, second]
+    finally:
+        empty = tmp_path / 'empty.csv'
+        empty.write_text('', encoding='utf-8')
+        osc.load_csv(str(empty))
