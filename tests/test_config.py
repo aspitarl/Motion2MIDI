@@ -4,7 +4,8 @@ import os
 
 import pytest
 
-from m2m.core.config import ControllerSettings, MappingRow, snapshot_settings
+from m2m.core.config import (ControllerSettings, MappingRow, load_json, load_preset, save_json, save_preset,
+                             snapshot_settings)
 
 SETTINGS = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'm2m', 'settings')
 PRESETS = sorted(glob.glob(os.path.join(SETTINGS, 'tracker_presets', '*.json')))
@@ -47,3 +48,25 @@ def test_with_ranges():
     s = ControllerSettings(rows=(MappingRow('x', 22, min_range=0, max_range=1),))
     s2 = s.with_ranges({'x': {'min': -1, 'max': 2}, 'y': {'min': 0, 'max': 1}})
     assert (s2.rows[0].min_range, s2.rows[0].max_range) == (-1, 2)
+
+
+def test_keys_this_version_does_not_know_survive_loading_and_saving(tmp_path):
+    """A preset written by a newer version keeps its extra keys when this version edits and saves it."""
+    data = load_json(PRESETS[0])
+    data['future_option'] = {'curve': [1, 2, 3]}
+    src, out = tmp_path / 'in.json', tmp_path / 'out.json'
+    save_json(src, data)
+    settings = load_preset(src)
+    flipped = not data['haptic']
+    save_preset(out, settings.with_(haptic=flipped))
+    saved = load_json(out)
+    assert saved['future_option'] == {'curve': [1, 2, 3]}      # kept
+    assert saved['haptic'] is flipped                           # and the edit was saved
+    assert {k: v for k, v in saved.items() if k != 'haptic'} == {k: v for k, v in data.items() if k != 'haptic'}
+
+
+def test_snapshot_controllers_keep_unknown_keys_too():
+    snap = load_json(SNAPSHOTS[0])
+    snap['controllers'][0]['settings_data']['future_option'] = 7
+    first = snapshot_settings(snap)[0]
+    assert first.to_dict()['future_option'] == 7
