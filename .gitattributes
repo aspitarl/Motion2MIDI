@@ -1,0 +1,14 @@
+# Line endings: the repository stores LF. Windows and WSL git then agree on what is modified.
+* text=auto
+
+# Windows scripts are checked out with CRLF, so cmd.exe and PowerShell read them reliably.
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Shell scripts must keep LF.
+*.sh text eol=lf
+
+# Binary files: never convert. requirements_win.txt is UTF-16 (pip reads it), so git must not touch it.
+*.png binary
+*.ico binary
+reqs/requirements_win.txt binary
