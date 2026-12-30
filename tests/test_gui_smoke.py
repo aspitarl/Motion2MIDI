@@ -201,6 +201,14 @@ def test_every_snapshot_loads(window, path):
                [r['dim'] for r in b['settings_data']['dataframe']]
 
 
+def test_the_window_saves_its_settings_in_the_temporary_folder(window, qsettings_root):
+    app, w, ctx, src = window
+    w.follow_action.setChecked(False)           # the window writes 'follow_live' when this changes
+    w.follow_action.setChecked(True)
+    found = [os.path.join(d, f) for d, _, fs in os.walk(qsettings_root) for f in fs]
+    assert any('follow_live' in open(f, encoding='utf-8').read() for f in found)
+
+
 # ---------- following the Ableton set (Elation Station preset rule, 2026-12-15) ----------
 import shutil  # noqa: E402
 

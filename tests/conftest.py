@@ -1,10 +1,50 @@
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 import types
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+
+def _isolate_qsettings():
+    """Send the app's QSettings to a throw-away folder for the whole run.
+
+    The app writes window geometry and the follow-Live switch with QtCore.QSettings('Motion2MIDI', 'Motion2MIDI').
+    That constructor always uses the native format: the registry on Windows, ~/.config on Linux, and
+    QSettings.setDefaultFormat / setPath cannot move the registry. So QtCore.QSettings itself is replaced by a
+    subclass that opens the same name as an .ini file in a temporary folder. The app must therefore create its
+    settings as QtCore.QSettings(...); tests/test_settings_isolation.py checks that.
+    Runs when conftest is imported, before any test can create a QSettings.
+    """
+    try:
+        from PyQt5 import QtCore
+    except ImportError:
+        return None
+    root = tempfile.mkdtemp(prefix='m2m-qsettings-')
+    real = QtCore.QSettings
+    real.setPath(real.IniFormat, real.UserScope, root)
+
+    class TempSettings(real):
+        def __init__(self, organization, application='', *args):
+            super().__init__(real.IniFormat, real.UserScope, organization, application, *args)
+
+    QtCore.QSettings = TempSettings
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    return root
+
+
+QSETTINGS_ROOT = _isolate_qsettings()
+
+
+@pytest.fixture(scope='session')
+def qsettings_root():
+    return QSETTINGS_ROOT
 
 
 def _fake_openvr():
