@@ -2,23 +2,28 @@
 
 Read this first, then `docs/rework-spec.md`.
 
-## State (2026-12-04)
-- Branch `rework` (on GitHub at `8385d79`; the handoff edit after it is local). `main` and tag `state-2026-05-before-claude` (May 2026, `293eefc`) are on GitHub.
-- Phase 1 (core without Qt, simulator, send on change) is built and tested on this PC. Spec section 3.7 lists what changed.
-- Phase 2 (UI rework) is built too (spec 4.4), at Lee's request before the Beast test. Lee is reviewing screenshots (`tools/screenshots.py`).
+## State (2026-12-30)
+Finished and on `main` (the `rework` and `set-follow` branches are merged and gone; tag `state-2026-05-before-claude` is the May 2026 code from before the rework):
+- Phase 1 of `docs/rework-spec.md`: the core without Qt, the simulator, sending only on change.
+- Phase 2: the row-based window with docks and compact mode.
+- Following the Ableton set by its window title (2026-12-15, below).
+- Trackers, the motion check and the 5-minute safety stop (2026-12-23, below).
+- The 2026-12-23 build was tried with real controllers on the Beast (Lee reported it worked).
+- A tidy pass (2026-12-30) added tests for the safety-stop cap, mobile box, distance invert, per-row Calibrate, unknown preset keys, missing MIDI ports, OSC preset switching and case-blind set names, kept the test run away from the real QSettings, removed unused code and pandas from the requirements, and rewrote the README, `CLAUDE.md` and this file; see `git log`.
 
-## Next
-1. Lee reviews the new UI; adjust.
-2. Lee tries it on the Beast with SteamVR (checklist in spec section 3.6): connect two controllers; CCs reach Ableton; range set, half-y, haptics, OSC preset switching and distance work; a snapshot reloads; MIDI Monitor shows far fewer messages while holding still.
-3. Later: switch presets by Live's window title instead of OSC; remove pandas from requirements.
+Open, not started:
+1. **Decide whether the OSC `/song` preset table stays.** Title following (below) can do the same job. The OSC dock and its code remain until Lee decides (spec section 5, decision 3).
+2. **The built program keeps snapshots and presets in `dist`, and `build.ps1` deletes `dist`.** Copy `dist\Motion2MIDI\_internal\m2m\settings` back into the repository before rebuilding (see README). Lee plans to redesign how snapshots work; do not rely on the current save location.
+3. Smaller known problems: a second copy of the program crashes on the busy OSC port; MIDI ports in a snapshot are matched by their exact name, including the number Windows adds; the window's save paths (`ControllerRow.settings_dict`) drop preset keys the program does not know, although `config.py` keeps them; `about.py` finds the LICENSE file only in the built program; `build.sh` still builds the old `src/main.py` and does not work.
+4. Own room calibration is an idea only.
 
 ## Running
 - Real: `python -m m2m.app` (or `motion2midi`), SteamVR running.
 - Without VR: `python -m m2m.app --sim` (fake controllers that move by themselves; real MIDI ports). Add `--fake-midi` to send nothing.
-- Tests (no openvr needed): a venv with numpy, pandas, mido, python-rtmidi, PyQt5, python-osc and pytest, then
-  `QT_QPA_PLATFORM=offscreen python -m pytest tests -q`. On this PC the venv is `/tmp/m2m-venv` (may be gone after a reboot).
+- Tests (no openvr needed): a venv with numpy, mido, python-rtmidi, PyQt5, python-osc and pytest, then
+  `QT_QPA_PLATFORM=offscreen python -m pytest tests -q` (about 6 s). `tests/conftest.py` redirects QSettings to a temporary folder.
 
-## Following the Ableton set (2026-12-15, branch `set-follow`)
+## Following the Ableton set (2026-12-15)
 - Motion2MIDI reads Live's window titles once a second (Windows, EnumWindows on a worker thread; until 2026-12-15 it
   used `tasklist /v`, which took 10-30 s on the Beast and timed out, so it never saw a set)
   and loads `m2m/settings/snapshots/<set>.snapshot.json` when the set changes. Names match ignoring case,

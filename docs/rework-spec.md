@@ -1,7 +1,9 @@
 # Motion2MIDI rework: spec
 
-Branch: `rework`, started from `main` at `293eefc` (tag `state-2026-05-before-claude`, the May 2026 state).
-Status: 2026-12-04. Phase 1 and Phase 2 agreed (section 5). Phase 1 in progress.
+Started on branch `rework` from `main` at `293eefc` (tag `state-2026-05-before-claude`, the May 2026 state).
+Status (2026-12-30): **Phase 1 and Phase 2 are built, tested and merged into `main`** (the branch is gone). Section 2 describes the May 2026 code, and the progress notes in 3.7 and 4.4 are dated 2026-12-04; both are history. The 2026-12-23 build was tried with real controllers on the Beast.
+Still open, so this file stays in `docs/`: (1) section 5, decision 3: whether OSC `/song` switching is replaced by following Live's window title. Title following was built on 2026-12-15 and the OSC dock is kept for now. (2) "Open for Lee" at the end of 4.4: the look of the window and what the header shows.
+Where things stand now: `docs/handoff.md`.
 
 ## 1. Goals
 
@@ -196,6 +198,6 @@ Built on `rework` before the Beast test of Phase 1 (Lee's call). 58 tests pass. 
 5. Stay on PyQt5.
 
 ## 6. Working notes
-- Tests: a plain venv with numpy, pandas, mido, python-rtmidi, PyQt5 and pytest, and no openvr. Run them with `QT_QPA_PLATFORM=offscreen`.
+- Tests: a plain venv with numpy, mido, python-rtmidi, PyQt5, python-osc and pytest, and no openvr. Run them with `QT_QPA_PLATFORM=offscreen`.
 - Real-hardware checks happen on the Beast. This PC has no SteamVR setup.
-- Commit in small steps on `rework`. `main` stays at the May state until Lee has tried Phase 1 on the Beast.
+- (Done: the work was committed in small steps on `rework`, which has since been merged into `main`.)
