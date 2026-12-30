@@ -294,3 +294,104 @@ def test_device_that_disappears_is_reported(rig):
     d.valid = True
     run(eng, clock, 0.1)
     assert states(eng)[-1] == ACTIVE
+
+
+# ---------- behaviours that earlier breakages left unnoticed (tidy pass 1) ----------
+# These read what a MIDI receiver would get (a ListSink per port) and the events the window shows.
+
+def new_midi_rig():
+    """Like rig, but gives the messages each port received without reaching into the pool."""
+    clock = Clock()
+    src = SimSource(script=False, clock=clock)
+    received = {}
+
+    def open_port(name):
+        received[name] = ListSink(name)
+        return received[name]
+    return clock, src, received, Engine(src, port_pool=PortPool(opener=open_port), clock=clock)
+
+
+@pytest.fixture
+def midi_rig():
+    return new_midi_rig()
+
+
+def cc_values(received, port, cc):
+    return [v for _, c, v in received[port].sent if c == cc]
+
+
+def test_a_long_timeout_is_still_cut_short_by_the_safety_stop(midi_rig):
+    clock, src, received, eng = midi_rig
+    eng.connect('Controller 1', 1, 'P', 0, settings(timeout_s=900, resend_ms=100))
+    d = src.device(1)
+    d.set_pose(0.5, 1.0, 0.5)
+    d.touched = True
+    run(eng, clock, SAFETY_STOP_S - 5, dt=0.1)
+    assert 'paused' not in states(eng)          # a 900 s timeout has not run out, nor has the safety stop
+    run(eng, clock, 10, dt=0.1)
+    assert states(eng)[-1] == 'paused'          # 5 minutes without motion: stopped, not after 15
+    n = len(received['P'].sent)
+    run(eng, clock, 30, dt=0.1)
+    assert len(received['P'].sent) == n         # silent, whatever resend_ms says
+    d.set_pose(0.6, 1.0, 0.5)
+    run(eng, clock, 0.2)
+    assert states(eng)[-1] == ACTIVE and len(received['P'].sent) > n
+
+
+def x_after_touching_again(mobile):
+    """Value of CC 22 (x) on the first send of each activation: entering at x=0, then again at x=0.5."""
+    clock, src, received, eng = new_midi_rig()
+    eng.connect('Controller 1', 1, 'P', 0, settings(mobile_box_mode=mobile))
+    d = src.device(1)
+    d.set_pose(0.0, 1.0, 0.0)
+    d.touched = True
+    run(eng, clock, 0.1)
+    first = cc_values(received, 'P', 22)[0]
+    d.touched = False
+    run(eng, clock, 0.1)
+    d.set_pose(0.5, 1.0, 0.0)                   # carried to a new place while not sending
+    run(eng, clock, 0.1)
+    n = len(cc_values(received, 'P', 22))
+    d.touched = True
+    run(eng, clock, 0.1)
+    return first, cc_values(received, 'P', 22)[n]
+
+
+def test_mobile_box_follows_the_hand_to_where_it_is_picked_up_again():
+    first, again = x_after_touching_again(mobile=True)
+    assert again == first                       # the box moved with the controller: same place in it
+
+
+def test_without_mobile_box_the_range_stays_where_it_was_calibrated():
+    first, again = x_after_touching_again(mobile=False)
+    assert again != first
+
+
+@pytest.mark.parametrize('invert, expected', [(False, 63), (True, 64)])
+def test_distance_invert_flips_the_value(midi_rig, invert, expected):
+    clock, src, received, eng = midi_rig
+    eng.connect('Controller 1', 1, 'L', 0, settings())
+    eng.connect('Controller 2', 2, 'R', 0, settings())
+    src.device(1).set_pose(0.0, 1.0, 0.0)
+    src.device(2).set_pose(0.75, 1.0, 0.0)
+    src.device(1).touched = src.device(2).touched = True
+    eng.set_distance(DistanceConfig('Controller 1', 'Controller 2', port='Dist', cc=30,
+                                    channel=5, range_m=1.5, invert=invert, enabled=True))
+    run(eng, clock, 0.5, dt=0.005)
+    assert received['Dist'].sent == [(5, 30, expected)]     # half the range: 63, or 127 - 63 inverted
+
+
+def test_calibrating_one_controller_leaves_the_other_alone(rig):
+    clock, src, pool, eng = rig
+    eng.connect('Controller 1', 1, 'L', 0, settings())
+    eng.connect('Controller 2', 2, 'R', 0, settings())
+    run(eng, clock, 0.1)
+    eng.set_range_set(True, ['Controller 1'])
+    run(eng, clock, 0.1)
+    assert eng.mode('Controller 1') == RANGE and eng.mode('Controller 2') == IDLE
+    eng.set_range_set(False, ['Controller 1'])
+    run(eng, clock, 0.1)
+    assert eng.mode('Controller 1') == IDLE
+    eng.set_range_set(True)                     # no names: every controller (the toolbar toggle)
+    run(eng, clock, 0.1)
+    assert eng.mode('Controller 1') == RANGE and eng.mode('Controller 2') == RANGE
