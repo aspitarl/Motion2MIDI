@@ -6,8 +6,6 @@ program agrees on the set name (Music-notes `docs/preset-following-spec.md`):
 - The older "Ableton Live 12 Suite - <set>" order is also accepted. Set names may contain " - ".
 - A " [path]" suffix is dropped. Live's unsaved "Untitled" set is not a set to follow.
 """
-import csv
-import io
 import sys
 
 LIVE = 'Ableton Live'
@@ -30,19 +28,6 @@ def set_name_from_title(title):
     name = name.split(' [')[0]
     name = name.strip().rstrip('*').strip()
     return name or None
-
-
-def ableton_titles_from_tasklist(output):
-    """Window titles of Ableton Live processes, from `tasklist /v /fo csv /nh` output.
-    The image name is the first CSV field and the window title the ninth; "N/A" titles are skipped."""
-    titles = []
-    for fields in csv.reader(io.StringIO(output)):
-        if len(fields) < 9 or not fields[0].startswith(LIVE):
-            continue
-        title = fields[8].strip()
-        if title and title != 'N/A':
-            titles.append(title)
-    return titles
 
 
 def is_untitled(name):

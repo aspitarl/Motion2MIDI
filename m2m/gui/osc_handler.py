@@ -185,12 +185,3 @@ class OSCPresetLayout(QtWidgets.QVBoxLayout):
                 self.osc_preset_table.blockSignals(False)
                 self.preset_row_requested.emit(row)
                 break
-
-if __name__ == "__main__":
-    import sys
-    app = QtWidgets.QApplication(sys.argv)
-    window = QtWidgets.QWidget()
-    layout = OSCPresetLayout(window)
-    window.setLayout(layout)
-    window.show()
-    sys.exit(app.exec_())

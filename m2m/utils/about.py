@@ -1,5 +1,5 @@
 import os
-from PyQt5.QtWidgets import QMessageBox, QPushButton, QVBoxLayout, QDialog, QLabel, QTextEdit
+from PyQt5.QtWidgets import QPushButton, QVBoxLayout, QDialog, QLabel, QTextEdit
 from PyQt5.QtCore import Qt
 
 from m2m.utils.version import VERSION

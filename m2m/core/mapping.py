@@ -10,7 +10,6 @@ from m2m.core.custom_mappings import CUSTOM_EQUATIONS
 
 MIDI_CC_MAX = 127
 RANGE_SET_BUTTON = 'b'
-SEND_DATA_BUTTON = 'a'
 ANGLE_DIMS = ('yaw', 'pitch', 'roll')
 POSITION_DIMS = ('x', 'y', 'z')
 

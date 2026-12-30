@@ -1,5 +1,5 @@
 """Distance between two controllers as a CC (a dock panel)."""
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtWidgets
 
 from m2m.core.config import DistanceConfig
 from m2m.gui import context

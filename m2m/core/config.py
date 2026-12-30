@@ -6,7 +6,6 @@ load followed by a save gives the same data.
 import json
 from dataclasses import dataclass, field, replace
 
-ROW_KEYS = ('dim', 'CC', 'send', 'solo', 'min_range', 'max_range', 'invert')
 SETTINGS_KEYS = ('dataframe', 'half_y_mode', 'roll_x_factor', 'roll_y_factor', 'haptic',
                  'invert_toggle', 'mobile_box_mode', 'message_sleep_time',
                  'timeout_tolerance', 'timeout_time', 'resend_ms')

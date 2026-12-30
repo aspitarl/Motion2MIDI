@@ -1,4 +1,3 @@
-import sys
 from PyQt5 import QtWidgets, QtCore
 import mido
 from m2m.gui import context
@@ -108,12 +107,3 @@ class MidiListenerWindow(QtWidgets.QMainWindow):
         self.listener_thread.stop()
         self.listener_thread.wait()
         super().closeEvent(event)
-
-def main():
-    app = QtWidgets.QApplication(sys.argv)
-    listener_window = MidiListenerWindow()
-    listener_window.show()
-    sys.exit(app.exec_())
-
-if __name__ == '__main__':
-    main()
