@@ -1,5 +1,18 @@
 """MIDI output: port opening and the send-on-change filter."""
+import re
 import time
+
+
+def find_port(wanted, names):
+    """Index of a saved port in names, or -1. The number Windows adds at the end changes when devices come and go, so
+    without an exact match the name before it decides, if only one port has it."""
+    if wanted in names:
+        return names.index(wanted)
+
+    def base(n):
+        return re.sub(r'\s+\d+$', '', n)
+    same = [i for i, n in enumerate(names) if base(n) == base(wanted)]
+    return same[0] if len(same) == 1 else -1
 
 
 class MidiSink:

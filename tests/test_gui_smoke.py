@@ -401,3 +401,20 @@ def test_an_osc_message_switches_the_preset_of_each_row(window, tmp_path):
         empty = tmp_path / 'empty.csv'
         empty.write_text('', encoding='utf-8')
         osc.load_csv(str(empty))
+
+def test_a_saved_port_is_found_when_windows_renumbers_it():
+    from m2m.core.midi_out import find_port
+    names = ['Left Controller 5', 'Left Vive 3', 'U6 1', 'U6 2']
+    assert find_port('Left Controller 3', names) == 0
+    assert find_port('U6 2', names) == 3        # exact wins
+    assert find_port('U6 7', names) == -1       # two candidates: do not guess
+    assert find_port('Left', names) == -1
+
+def test_a_snapshot_connects_to_renumbered_ports(window, monkeypatch):
+    app, w, ctx, src = window
+    monkeypatch.setattr(context, 'FAKE_PORTS', ['Contr Distance 8', 'Left Controller 9'])
+    w.distance_panel.refresh_ports()
+    summary = w.load_snapshot_file(os.path.join(REAL_SNAPSHOTS, 'mcp test' + paths.SNAPSHOT_SUFFIX))
+    assert summary['missing_midi_ports'] == [] and summary['connected_slots'] == 2
+    assert w.rows[0].port_combo.currentText() == 'Left Controller 9'
+    assert w.distance_panel.port.currentText() == 'Contr Distance 8'

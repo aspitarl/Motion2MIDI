@@ -1,6 +1,7 @@
 """Distance between two controllers as a CC (a dock panel)."""
 from PyQt5 import QtWidgets
 
+from m2m.core.midi_out import find_port
 from m2m.core.config import DistanceConfig
 from m2m.gui import context
 
@@ -183,7 +184,7 @@ class DistancePanel(QtWidgets.QWidget):
                 if st.get(key) and combo.findText(st[key]) >= 0:
                     combo.setCurrentText(st[key])
             if st.get('midi_port'):
-                i = self.port.findText(st['midi_port'])
+                i = find_port(st['midi_port'], [self.port.itemText(k) for k in range(self.port.count())])
                 result['midi_port_matched'] = i >= 0
                 if i >= 0:
                     self.port.setCurrentIndex(i)

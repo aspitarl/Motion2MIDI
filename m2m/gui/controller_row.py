@@ -14,6 +14,7 @@ import sys
 from PyQt5 import QtCore, QtWidgets
 from PyQt5.QtCore import Qt
 
+from m2m.core.midi_out import find_port
 from m2m.core.config import ControllerSettings
 from m2m.core.engine import SAFETY_STOP_S
 from m2m.gui import context, paths
@@ -578,7 +579,7 @@ class ControllerRow(QtWidgets.QFrame):
         result['requested_midi_port'] = req_port
         result['device_matched'] = self._select_device(req_dev, req_model, req_serial)
         if req_port:
-            i = self.port_combo.findText(req_port)
+            i = find_port(req_port, [self.port_combo.itemText(k) for k in range(self.port_combo.count())])
             result['midi_port_matched'] = i >= 0
             if i >= 0:
                 self.port_combo.setCurrentIndex(i)

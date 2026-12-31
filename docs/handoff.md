@@ -14,7 +14,7 @@ Finished and on `main` (the `rework` and `set-follow` branches are merged and go
 Open, not started:
 1. **Decide whether the OSC `/song` preset table stays.** Title following (below) can do the same job. The OSC dock and its code remain until Lee decides (spec section 5, decision 3).
 2. **The built program keeps snapshots and presets in `dist`, and `build.ps1` deletes `dist`.** Copy `dist\Motion2MIDI\_internal\m2m\settings` back into the repository before rebuilding (see README). Lee plans to redesign how snapshots work; do not rely on the current save location. Design (2026-12-30, not built): elation-station `notes/docs/saving-rules-spec.md`. OSC commands for mappings are planned in its `notes/docs/rig-plan.md`, step 4.
-3. Smaller known problems: a second copy of the program crashes on the busy OSC port; MIDI ports in a snapshot are matched by their exact name, including the number Windows adds; the window's save paths (`ControllerRow.settings_dict`) drop preset keys the program does not know, although `config.py` keeps them; `about.py` finds the LICENSE file only in the built program; `build.sh` still builds the old `src/main.py` and does not work.
+3. Smaller known problems: a second copy of the program crashes on the busy OSC port; the window's save paths (`ControllerRow.settings_dict`) drop preset keys the program does not know, although `config.py` keeps them; `about.py` finds the LICENSE file only in the built program; `build.sh` still builds the old `src/main.py` and does not work.
 4. Own room calibration is an idea only.
 
 ## Running
