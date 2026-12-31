@@ -267,7 +267,8 @@ def test_mcp_test_gives_each_controller_its_own_ccs_on_one_channel():
         rows = json.load(fh)['controllers']
     ccs = [[d['CC'] for d in r['settings_data']['dataframe']] for r in rows]
     assert ccs == [list(range(22, 30)), list(range(110, 118))]
-    assert all(d['send'] for r in rows for d in r['settings_data']['dataframe'])
+    # Height only: with all 16 sending (about 90 messages a second) Live froze on 2026-12-30, cause not proven.
+    assert [[d['dim'] for d in r['settings_data']['dataframe'] if d['send']] for r in rows] == [['y'], ['y']]
     assert {r['connection']['midi_channel_index'] for r in rows} == {0}
 
 def test_switching_saves_the_current_snapshot_first(follow):

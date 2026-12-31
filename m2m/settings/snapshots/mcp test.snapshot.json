@@ -20,7 +20,7 @@
                     {
                         "dim": "x",
                         "CC": 22,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": -0.7,
                         "max_range": -0.10000000000000003,
@@ -38,7 +38,7 @@
                     {
                         "dim": "z",
                         "CC": 24,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": -0.2,
                         "max_range": 0.2,
@@ -47,7 +47,7 @@
                     {
                         "dim": "roll",
                         "CC": 25,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 360,
@@ -56,7 +56,7 @@
                     {
                         "dim": "pitch",
                         "CC": 26,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 360,
@@ -65,7 +65,7 @@
                     {
                         "dim": "yaw",
                         "CC": 27,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 360,
@@ -74,7 +74,7 @@
                     {
                         "dim": "trigger",
                         "CC": 28,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 1,
@@ -83,7 +83,7 @@
                     {
                         "dim": "velocity",
                         "CC": 29,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 0.2,
@@ -120,7 +120,7 @@
                     {
                         "dim": "x",
                         "CC": 110,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0.10000000000000003,
                         "max_range": 0.7,
@@ -138,7 +138,7 @@
                     {
                         "dim": "z",
                         "CC": 112,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": -0.2,
                         "max_range": 0.2,
@@ -147,7 +147,7 @@
                     {
                         "dim": "roll",
                         "CC": 113,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 360,
@@ -156,7 +156,7 @@
                     {
                         "dim": "pitch",
                         "CC": 114,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 360,
@@ -165,7 +165,7 @@
                     {
                         "dim": "yaw",
                         "CC": 115,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 360,
@@ -174,7 +174,7 @@
                     {
                         "dim": "trigger",
                         "CC": 116,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 1,
@@ -183,7 +183,7 @@
                     {
                         "dim": "velocity",
                         "CC": 117,
-                        "send": true,
+                        "send": false,
                         "solo": false,
                         "min_range": 0,
                         "max_range": 0.2,
