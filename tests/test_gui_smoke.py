@@ -227,7 +227,9 @@ def follow(window, tmp_path, monkeypatch):
     w.set_watcher.stop()
     w.follow_action.setChecked(True)
     w.refresh_snapshot_list()
-    w.snapshot_combo.setCurrentText('')
+    w.loaded_snapshot = ''
+    w.refresh_snapshot_list()
+    w.snapshot_combo.setCurrentIndex(-1)
     w.live_set = None
     w._followed = None
     w._last_check = None
@@ -241,6 +243,32 @@ def test_set_change_loads_the_snapshot_named_after_it_ignoring_case(follow):
     assert w.snapshot_combo.currentText() == 'alias'
     assert 'Live set: Alias' in w.live_label.text() and 'follow: on' in w.live_label.text()
 
+
+def test_a_snapshot_only_shown_in_the_menu_is_never_overwritten(follow):
+    """Until 2026-12-30 the menu showed the first snapshot at startup, and the first set change saved empty settings over it."""
+    w, tmp = follow
+    w.refresh_snapshot_list()
+    assert w.snapshot_combo.currentText() == ''
+    w.snapshot_combo.setCurrentText('alias')            # picked, not loaded
+    before = (tmp / 'alias.snapshot.json').read_bytes()
+    w.on_live_set('Funky Bass')
+    assert w.loaded_snapshot == 'funky bass'
+    assert (tmp / 'alias.snapshot.json').read_bytes() == before
+
+def test_the_set_open_at_startup_is_loaded_even_when_it_is_first_in_the_menu(follow):
+    w, _ = follow
+    w.snapshot_combo.setCurrentText('alias')
+    w.on_live_set('Alias')
+    assert w.loaded_snapshot == 'alias' and w.rows[0].preset_name() == 'controller_default'
+
+def test_mcp_test_gives_each_controller_its_own_ccs_on_one_channel():
+    """elation-station notes/docs/rig-plan.md: Live drops MIDI channels, so the CC number must name the controller."""
+    with open(os.path.join(REAL_SNAPSHOTS, 'mcp test' + paths.SNAPSHOT_SUFFIX), encoding='utf-8') as fh:
+        rows = json.load(fh)['controllers']
+    ccs = [[d['CC'] for d in r['settings_data']['dataframe']] for r in rows]
+    assert ccs == [list(range(22, 30)), list(range(110, 118))]
+    assert all(d['send'] for r in rows for d in r['settings_data']['dataframe'])
+    assert {r['connection']['midi_channel_index'] for r in rows} == {0}
 
 def test_switching_saves_the_current_snapshot_first(follow):
     w, tmp = follow

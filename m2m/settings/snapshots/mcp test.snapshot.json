@@ -1,0 +1,258 @@
+{
+    "schema_version": 1,
+    "controllers": [
+        {
+            "slot": 1,
+            "name": "Controller 1",
+            "connected": true,
+            "preset_name": "1_default_full",
+            "connection": {
+                "openvr_device": "Left Controller",
+                "midi_port": "Left Controller 3",
+                "midi_channel": "1",
+                "midi_channel_index": 0,
+                "connected": true,
+                "openvr_device_model": "Left Controller",
+                "openvr_device_serial": "LHR-8A2F6CBD"
+            },
+            "settings_data": {
+                "dataframe": [
+                    {
+                        "dim": "x",
+                        "CC": 22,
+                        "send": true,
+                        "solo": false,
+                        "min_range": -0.7,
+                        "max_range": -0.10000000000000003,
+                        "invert": false
+                    },
+                    {
+                        "dim": "y",
+                        "CC": 23,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0.95,
+                        "max_range": 1.45,
+                        "invert": false
+                    },
+                    {
+                        "dim": "z",
+                        "CC": 24,
+                        "send": true,
+                        "solo": false,
+                        "min_range": -0.2,
+                        "max_range": 0.2,
+                        "invert": false
+                    },
+                    {
+                        "dim": "roll",
+                        "CC": 25,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 360,
+                        "invert": false
+                    },
+                    {
+                        "dim": "pitch",
+                        "CC": 26,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 360,
+                        "invert": false
+                    },
+                    {
+                        "dim": "yaw",
+                        "CC": 27,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 360,
+                        "invert": false
+                    },
+                    {
+                        "dim": "trigger",
+                        "CC": 28,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 1,
+                        "invert": false
+                    },
+                    {
+                        "dim": "velocity",
+                        "CC": 29,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 0.2,
+                        "invert": false
+                    }
+                ],
+                "half_y_mode": false,
+                "roll_x_factor": false,
+                "roll_y_factor": false,
+                "haptic": false,
+                "invert_toggle": false,
+                "mobile_box_mode": false,
+                "message_sleep_time": 20,
+                "timeout_tolerance": 0.02,
+                "timeout_time": 10
+            }
+        },
+        {
+            "slot": 2,
+            "name": "Controller 2",
+            "connected": true,
+            "preset_name": "1_default_full",
+            "connection": {
+                "openvr_device": "Right Controller",
+                "midi_port": "Left Controller 3",
+                "midi_channel": "1",
+                "midi_channel_index": 0,
+                "connected": true,
+                "openvr_device_model": "Right Controller",
+                "openvr_device_serial": "LHR-FB867046"
+            },
+            "settings_data": {
+                "dataframe": [
+                    {
+                        "dim": "x",
+                        "CC": 110,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0.10000000000000003,
+                        "max_range": 0.7,
+                        "invert": false
+                    },
+                    {
+                        "dim": "y",
+                        "CC": 111,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0.95,
+                        "max_range": 1.45,
+                        "invert": false
+                    },
+                    {
+                        "dim": "z",
+                        "CC": 112,
+                        "send": true,
+                        "solo": false,
+                        "min_range": -0.2,
+                        "max_range": 0.2,
+                        "invert": false
+                    },
+                    {
+                        "dim": "roll",
+                        "CC": 113,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 360,
+                        "invert": false
+                    },
+                    {
+                        "dim": "pitch",
+                        "CC": 114,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 360,
+                        "invert": false
+                    },
+                    {
+                        "dim": "yaw",
+                        "CC": 115,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 360,
+                        "invert": false
+                    },
+                    {
+                        "dim": "trigger",
+                        "CC": 116,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 1,
+                        "invert": false
+                    },
+                    {
+                        "dim": "velocity",
+                        "CC": 117,
+                        "send": true,
+                        "solo": false,
+                        "min_range": 0,
+                        "max_range": 0.2,
+                        "invert": false
+                    }
+                ],
+                "half_y_mode": false,
+                "roll_x_factor": false,
+                "roll_y_factor": false,
+                "haptic": false,
+                "invert_toggle": false,
+                "mobile_box_mode": false,
+                "message_sleep_time": 20,
+                "timeout_tolerance": 0.02,
+                "timeout_time": 10
+            }
+        }
+    ],
+    "app_state": {
+        "geometry": {
+            "x": 693,
+            "y": 54,
+            "width": 459,
+            "height": 632
+        },
+        "show_distance_layout": false,
+        "show_osc_layout": false,
+        "always_on_top": false,
+        "range_set_mode": false
+    },
+    "distance_state": {
+        "window_a": "Controller 1",
+        "window_b": "Controller 1",
+        "require_window_a_toggle": true,
+        "require_window_b_toggle": true,
+        "midi_port": "Contr Distance 4",
+        "cc_number": 30,
+        "delay_ms": 5,
+        "range": 1.5,
+        "invert": true,
+        "invert_toggles": false,
+        "polling_enabled": false
+    },
+    "osc_state": {
+        "osc_address": "/song",
+        "osc_port": "3000",
+        "listener_enabled": true,
+        "preset_rows": [
+            [
+                "handsoff",
+                "ho_corpus",
+                "ho_corpus",
+                " staff_default",
+                " staff_default"
+            ],
+            [
+                "cycle",
+                "cycle",
+                "cycle",
+                " staff_default",
+                " staff_default"
+            ],
+            [
+                "jam",
+                " controller_default",
+                " controller_default",
+                " staff_default",
+                " staff_default"
+            ]
+        ]
+    }
+}

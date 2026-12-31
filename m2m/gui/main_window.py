@@ -74,6 +74,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # Follow the open Ableton set: load settings/snapshots/<set>.snapshot.json when it changes
         # (Elation Station preset rule, Music-notes docs/preset-following-spec.md).
         self.live_set = None
+        self.loaded_snapshot = ''    # the snapshot these settings belong to; the menu may show another one
         self._followed = None
         self._last_check = None      # (time, found name or '') of the last title read
         self.live_label = QtWidgets.QLabel('')
@@ -329,8 +330,8 @@ class MainWindow(QtWidgets.QMainWindow):
         cur = self.snapshot_combo.currentText()
         self.snapshot_combo.clear()
         self.snapshot_combo.addItems(paths.snapshot_names())
-        if cur:
-            self.snapshot_combo.setCurrentText(cur)
+        # Nothing picked: show nothing. A combo box picks its first item by itself.
+        self.snapshot_combo.setCurrentIndex(self.snapshot_combo.findText(cur) if cur else -1)
 
     def build_snapshot(self):
         g = self.geometry()
@@ -411,7 +412,8 @@ class MainWindow(QtWidgets.QMainWindow):
         summary = self.apply_snapshot(snap)
         name = os.path.basename(path)
         if name.endswith(paths.SNAPSHOT_SUFFIX):
-            self.snapshot_combo.setCurrentText(name[:-len(paths.SNAPSHOT_SUFFIX)])
+            self.loaded_snapshot = name[:-len(paths.SNAPSHOT_SUFFIX)]
+            self.snapshot_combo.setCurrentText(self.loaded_snapshot)
         return summary
 
     def load_selected_snapshot(self):
@@ -439,7 +441,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.refresh_snapshot_list()
         name = os.path.basename(path)
         if name.endswith(paths.SNAPSHOT_SUFFIX):
-            self.snapshot_combo.setCurrentText(name[:-len(paths.SNAPSHOT_SUFFIX)])
+            self.loaded_snapshot = name[:-len(paths.SNAPSHOT_SUFFIX)]
+            self.snapshot_combo.setCurrentText(self.loaded_snapshot)
         self.statusBar().showMessage(f"Saved {name}", 4000)
 
     def _report(self, s):
@@ -463,7 +466,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _update_live_label(self):
         follow = 'on' if self.follow_action.isChecked() else 'OFF'
-        snap = self.snapshot_combo.currentText() or '-'
+        snap = self.loaded_snapshot or '-'
         if self._last_check is None:
             seen = 'looking...'
         elif self._last_check[1]:
@@ -499,7 +502,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._followed = name
         names = paths.snapshot_names()
         match = live_set.find_name(name, names)
-        current = self.snapshot_combo.currentText()
+        current = self.loaded_snapshot
         if match is None:
             self.statusBar().showMessage(
                 f"No snapshot for set '{name}' ({name}{paths.SNAPSHOT_SUFFIX}). Keeping '{current or '-'}'.", 10000)
