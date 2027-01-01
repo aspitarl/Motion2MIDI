@@ -12,6 +12,8 @@ A device without a touchpad (a Vive tracker) is always active, so only the pause
 Whatever the settings, nothing is sent after SAFETY_STOP_S without motion: a controller forgotten
 overnight goes quiet. Motion starts it again. The distance output pauses when both its devices are still.
 New: a CC is only sent when its value changes (all CCs once on activation).
+Rate limit: at most so many CC messages a second over all outputs (midi_out.RateLimiter). A value that has to wait is not
+queued; the newest one goes at the next tick with room, the CC sent longest ago first.
 """
 import copy
 import threading
@@ -20,7 +22,7 @@ from collections import namedtuple
 
 from m2m.core import mapping
 from m2m.core.config import DistanceConfig
-from m2m.core.midi_out import ChangeFilter, PortPool
+from m2m.core.midi_out import DEFAULT_RATE, ChangeFilter, PortPool, RateLimiter
 
 Event = namedtuple('Event', 'kind name data')
 # kinds: status (text), state ('idle'|'range'|'active'|'paused'|'lost'), values ({dim: cc value}), calibration ({'range_dict','angle_offsets'}),
@@ -61,11 +63,12 @@ class _Controller:
         self.last_motion = now
         self.last_seen = now
         self.lost = False
+        self.last_sent = float('-inf')
         self._reset_active()
 
     def _reset_active(self):
         self.sending = True
-        self.force_next = True
+        self.force = None              # CCs still to send once although unchanged; None = all (on activation)
 
     @property
     def interval(self):
@@ -90,12 +93,14 @@ class _Controller:
 
 
 class Engine:
-    def __init__(self, source, port_pool=None, clock=time.monotonic, values_hz=30):
+    def __init__(self, source, port_pool=None, clock=time.monotonic, values_hz=30, rate=DEFAULT_RATE):
         self.source = source
         self.ports = port_pool or PortPool()
         self.clock = clock
         self.values_period = 1.0 / values_hz
         self.filter = ChangeFilter(clock)
+        self.limiter = RateLimiter(rate, clock)
+        self.held_back = 0             # messages that had to wait for the rate limit
         self.controllers = {}
         self.distance = DistanceConfig()
         self._dist_sink = None
@@ -185,6 +190,15 @@ class Engine:
             self.distance = cfg
         self._wake.set()
 
+    def set_rate_limit(self, per_second):
+        """CC messages a second, all controllers and the distance output together. 0: no limit."""
+        with self._lock:
+            self.limiter.set_rate(per_second)
+
+    def rate_limit(self):
+        with self._lock:
+            return self.limiter.rate
+
     def is_connected(self, name):
         with self._lock:
             return name in self.controllers
@@ -252,7 +266,7 @@ class Engine:
         """Run whatever is due. Called by the worker thread, or directly by tests."""
         with self._lock:
             now = self.clock() if now is None else now
-            due = [c for c in self.controllers.values() if c.next_due <= now]
+            due = sorted((c for c in self.controllers.values() if c.next_due <= now), key=lambda c: c.last_sent)
             dist_due = (self.distance.enabled and self._dist_sink is not None
                         and self._dist_next <= now)
             if not due and not dist_due:
@@ -356,7 +370,11 @@ class Engine:
         trigger = inp['trigger']
         inverts = s.invert_map()
         resend_s = s.resend_ms / 1000.0 if s.resend_ms else None
-        for dim, cc in s.cc_map().items():
+        ccs = s.cc_map()
+        if c.force is None:
+            c.force = set(ccs.values())
+        waiting = []
+        for dim, cc in ccs.items():
             if dim != 'trigger' and (dim not in pose or dim not in c.range_dict):
                 continue
             value = mapping.scale_value(dim, pose, trigger, c.range_dict,
@@ -366,9 +384,17 @@ class Engine:
                 if c.haptic_counter > 10 and value > 40:
                     self.source.haptic(c.device_index, int(value - 40) * 30)
                     c.haptic_counter = 0
-            self.filter.send(c.sink, c.channel, cc, value, force=c.force_next, resend_s=resend_s)
+            if self.filter.wants(c.sink, c.channel, cc, value, force=cc in c.force, resend_s=resend_s):
+                waiting.append((self.filter.last_time(c.sink, c.channel, cc), cc, value))
             c.values[dim] = value
-        c.force_next = False
+        waiting.sort(key=lambda w: (w[0] is not None, w[0] or 0.0))     # never sent first, then the oldest
+        for i, (_, cc, value) in enumerate(waiting):
+            if not self.limiter.take(now):
+                self.held_back += len(waiting) - i
+                break
+            self.filter.send(c.sink, c.channel, cc, value, force=True)
+            c.force.discard(cc)
+            c.last_sent = now
         if now - c.last_values_emit >= self.values_period:
             c.last_values_emit = now
             self._emit('values', c.name, dict(c.values))
@@ -400,7 +426,11 @@ class Engine:
             if pa is None or pb is None:
                 return
             dist, cc = mapping.distance_cc(pa, pb, d.range_m, d.invert)
-            self.filter.send(self._dist_sink, d.channel, d.cc, cc)
+            if self.filter.wants(self._dist_sink, d.channel, d.cc, cc):
+                if not self.limiter.take(now):
+                    self.held_back += 1
+                    return
+                self.filter.send(self._dist_sink, d.channel, d.cc, cc)
             self._emit('distance', 'distance', {'distance': dist, 'cc': cc})
 
     # ---------- helpers ----------
