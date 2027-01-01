@@ -10,6 +10,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ['M2M_RIG_PORT'] = '0'     # each window's rig control on a free port, never a running Motion2MIDI's
 
 
 def _isolate_qsettings():

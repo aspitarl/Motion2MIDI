@@ -22,6 +22,9 @@ from m2m.gui.distance_panel import DistancePanel
 from m2m.gui.osc_handler import OSCPresetLayout
 from m2m.gui.set_follow import SetWatcher
 from m2m.core import live_set
+from m2m.core.midi_out import DEFAULT_RATE
+from m2m.core.rig_control import PORT as RIG_PORT, RigControl
+from m2m.gui.rig_bridge import RigBridge, saved_rate
 from m2m.gui.widgets.error_dialog import ErrorLogger
 from m2m.gui.widgets.midi_listener import MidiListenerWindow
 from m2m.utils.about import show_about_dialog
@@ -85,6 +88,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.snapshot_combo.currentTextChanged.connect(lambda _t: self._update_live_label())
         self.set_watcher.start()
         self._update_live_label()
+
+        # Rig control (docs/rig-control.md): an orchestrator turns directions on and off, on this PC only.
+        self.engine.set_rate_limit(saved_rate(DEFAULT_RATE))
+        self.rig_bridge = RigBridge(self)
+        self.rig_control = RigControl(self.rig_bridge.call, int(os.environ.get('M2M_RIG_PORT', RIG_PORT)))
+        if self.rig_control.start():
+            self.log_line('Rig', f'control on 127.0.0.1:{self.rig_control.port}; rate limit {self.engine.rate_limit()}/s')
+        else:
+            self.log_line('Rig', f'control off: port {self.rig_control.port} is taken (a second Motion2MIDI?)')
 
     # ---------- building ----------
     def _build_docks(self):
@@ -533,6 +545,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def closeEvent(self, event):
         self._closing = True
+        self.rig_control.stop()
         s = QtCore.QSettings('Motion2MIDI', 'Motion2MIDI')
         s.setValue('geometry', self.saveGeometry())
         s.setValue('windowState', self.saveState())
